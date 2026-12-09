@@ -41,6 +41,69 @@ Items in a tier are roughly ordered; tiers are not.
 
 ## Tier 2 - method quality (affects accuracy, not correctness)
 
+- [ ] **Drop the top rows of every movie (imaging artifact).** Add a `drop_top_rows` setting (use 3) that discards
+      detections with y below N right after detection, before the density filter and the candidate graph; record it
+      in `metadata.json` and state it in the methods. Do it once, in the frozen re-run after the full manual
+      annotation is finished (it changes pipeline output), with the default off until then so current results stay
+      reproducible. Evidence (2026-12-07, all 32 movies, see `docs/ground_truth.md`): the artifact is row y = 0
+      (6059 of 6126 detections at y < 3); 1115 raw and 68 clean tracks consist only of border nodes and none
+      cotracks; lysosome cotracking moves from 7.57% to 7.72% (sg100) and 0.89% to 0.92% (sg1035). The manual GT has
+      no spots at y < 3, so recall is unchanged. Heavily affected movies: sg100_Well1_1003 (32% of detections),
+      sg100_Well1_1004 (24%), sg100_Well7_1028 (15%). Still to check: whether the artifact affects the background
+      subtraction, the contrast normalization before flow, and the flow near the top edge.
+
+- [ ] **Review every filtering rule against the full manual GT, once all 32 movies are annotated** (decided
+      2026-12-07; do not retune on movie 1 alone, and fix the train/test split by well first). Evidence so far is
+      in `docs/ground_truth.md` (movie 1, exploratory). Rules to review:
+      - LoG threshold (fixed 0.00017 here; the old GT used 0.00013 to 0.00021 per movie). 73% of manual spots had no
+        detection within 10 px in movie 1; separate threshold, density filter and faintness with a local sweep.
+      - Density filter (5 x 5 px bins, N = 5): removes 10.6% of manual spots in movie 1, almost all slow ones
+        (45% of spots at 1 px per frame or less); N = 10 removes 4.2%, N = 20 none.
+      - Minimum span 5 after fragmentation (25 of 100 pieces dropped) and the ILP link limits (30 px per frame, gap of
+        2 frames; 1.2% of annotated steps exceed 30 px).
+      - Turn cut (1.4 rad): flags 8.5% of manual tracks, all slow; calibrated on Kalman-smoothed tracks, so check
+        whether it transfers to unsmoothed positions.
+      - Top-rows drop (item above) and candidate-graph merging (6 spots in movie 1).
+      - Moving rule: consider adding a straightness requirement (net displacement over path length of at least 0.7).
+        In the sg1035 tuning movies 25 of 29 moving clean tracks that the annotation does not match are zigzag
+        (median straightness 0.58, turn 1.23 rad), probably hopping links between stationary puncta in dense movies;
+        see `docs/ground_truth.md` section 4e.
+      Re-check each against recall stratified by speed, and re-run the cotracking headline numbers (rate and speed
+      difference) under the chosen rules.
+
+- [ ] **Detection-threshold sweep through the unchanged ILP, scored against the full manual GT** (planned
+      2026-12-07, after all 32 movies are annotated). Motivation: movie 1 loses 73% of manual spots at detection
+      (threshold 0.00017 plus density filter) while linking given a detection looks good (94% of pairs). Earlier
+      single-movie sweeps (sg100_Well5_1018, `archive/legacy_single_movie/`, scored against the old 11-track GT)
+      support that the ILP tolerates more detections: from threshold 0.00021 to 0.00015 detections rise from 2846 to
+      10683 (3.8 times) while node recall stays at 0.74 to 0.80 and edge recall at 0.55 to 0.62; precision is not
+      meaningful there. That GT only holds easily detected particles, so it cannot show whether lower thresholds
+      recover missed ones; the manual GT can.
+      Shortcut now that sg100_Well5_1018 is annotated: its LoG detections at 0.00015, 0.00017, 0.00019, 0.00021 and
+      the Spotiflow detections already exist, so detection recall against the manual GT is known without re-running
+      (see `docs/ground_truth.md`, section 4b). These saved detections are AFTER the density filter (the unfiltered
+      ones were never saved; the filter removes 67% of detections overall), so the density filter's own share of the
+      loss still needs a local run that saves unfiltered detections.
+      - Sweep the LoG threshold below and above 0.00017 (include the old per-movie values 0.00013 to 0.00021 and a
+        much lower end); run each with the density filter as is, and, as a second pass, with it relaxed.
+      - Also test a per-movie adaptive threshold (for example scaled to the movie's noise, or set to hit a target
+        detection count per frame). The raw detection count at 0.00017 spans 41 times across movies, the old
+        hand-picked threshold correlates 0.95 with it, and sg1035 has about 3 times the detections of sg100 at the
+        same threshold, so a fixed threshold may confound the condition comparison.
+        Design notes (2026-12-08): scale the LoG threshold to a robust noise estimate (for example k times the MAD of
+        the preprocessed frame or of its LoG response), with ONE k for every movie and condition, so only noise, not
+        particle content, moves the threshold. Avoid target-count or percentile rules and skimage's `threshold_rel`:
+        they depend on content and would hide real density differences between conditions. Estimate noise per frame
+        to follow bleaching. Check the estimator against the old hand-picked per-movie thresholds, fit k on tuning
+        movies, then validate on the held-out wells. First wait for `scripts/detection_recall_vs_manual.py` to show
+        whether the threshold, the density filter, or faintness causes the missed spots.
+      - Keep everything else frozen (ILP settings, cleaning rules) so only detection changes; then repeat the best
+        settings with the reviewed rules from the item above.
+      - Score each setting by detection recall, track recall and edge recall (raw and clean), and recall by speed;
+        also record detections per frame, runtime and memory, since the candidate graph and the ILP scale with the
+        number of detections.
+      - Choose settings on one set of wells and report on the held-out wells.
+
 - [ ] **Stop merging detections in the candidate graph.**
       Integer rounding + disk(5) dilation + connected-component labelling
       merges puncta within ~10 px and throws away sub-pixel positions.

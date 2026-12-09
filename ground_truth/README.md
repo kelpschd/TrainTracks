@@ -3,6 +3,9 @@
 Validated tracks for all 32 movies: `<movie>_valid_tracks.csv`, columns `frame, x, y, particle`
 (pixels; `particle` is unique within a movie). 294 tracks, 4040 detections in total.
 
+This folder holds the *old* validated GT only. All reference sets, the new full manual GT and the benchmark
+plan are documented in `../docs/ground_truth.md`.
+
 **Provenance.** Copied on 2026-11-19 from `tracking_results_old/<movie>_valid_tracks.csv` in the
 dataset folder. Those files are the output of the previous (pre-TrainTracks) pipeline, Kalman
 linking with displacement and self-intersection filters, after manual validation of each track.
