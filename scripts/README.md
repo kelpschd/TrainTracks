@@ -19,6 +19,8 @@ Command-line entry points. The processing steps themselves live in `../src/Train
 | `review_gt_discrepancies.py` | napari: step through tracks missing from the manual annotation, raw vs preprocessed, and record a verdict per track (`--source old_gt` for old-GT tracks, `--source clean` for pipeline clean tracks, `--moving-only` to restrict to tracks satisfying the moving rule, `--sample N` for a random subset) |
 | `gt_progress.py` | progress and quality summary of the full manual GT (movies done, tracks, flags); paste the table into `docs/ground_truth.md` |
 | `detection_recall_vs_manual.py` | re-run LoG at several thresholds with and without the density filter and report recall against the manual GT; tuning-well movies only unless `--include-held-out` |
+| `flow_error_vs_manual.py` | recompute the optical flow with several Farneback settings and report how well it predicts the annotated next position, by true step size, against no-motion and constant-velocity baselines; tuning-well movies only unless `--include-held-out` |
+| `run_detection_setting.sh` | run `batch_pipeline.py` with a LoG threshold and density-filter N for the given movies: results to `$DS/results_t<thr>_n<N>`, a new log per run in `$DS/benchmark_logs/`, kept awake with `caffeinate`; needs `$DS` and at least one movie |
 | `old_kalman_pipeline.py` | `extract-params`: per-movie parameters of the old Kalman pipeline from the old validated CSVs (writes `ground_truth/old_pipeline_params.csv`); `run`: re-run that pipeline (from `Kalman_tracker_20250716.ipynb`) per movie and compare with the old validated tracks (arms B and C) |
 
 Cotracking scripts are in `../cotracking/`. Retired scripts are in `../archive/`.

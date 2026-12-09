@@ -445,6 +445,107 @@ would hit, which matters once there are thousands of detections per frame.
 - Detection recall is not the end metric. More detections cost runtime and may add false links; the next step is an
   end-to-end sweep through the ILP, cleaning and the moving rule.
 
+## 4h. First end-to-end run at a lower threshold: sg100_Well1_1001, 0.00013 with N = 10 (2026-12-09)
+
+`batch_pipeline.py --threshold 0.00013 --blob-filter 10 --output-dir results_t00013_n10`, one tuning movie, scored
+against the manual GT with the same matching as before (10 px, one-to-one).
+
+| | Current (0.00017, N = 5) | 0.00013, N = 10 |
+|---|---|---|
+| Detections after the density filter | 2,489 | 14,846 |
+| Candidate nodes / raw ILP tracks | 1,512 / 441 | 11,689 / 2,043 |
+| Clean tracks | 39 | 189 |
+| Detection recall | 0.27 | 0.66 |
+| Raw ILP node recall | 0.21 | 0.61 |
+| **Clean-track recall** | **0.12** | **0.30** |
+| Linking given detection, raw / clean | 94% / 66% | 81% / 48% |
+| Moving clean tracks, share matched by manual | 15, 67% | 84, 36% |
+| Run time / ILP solve / peak memory | 132 s / 0.7 s / 3.2 GB | 137 s / 27 s / 6.9 GB |
+
+Where the 1,204 annotated spots end up in the raw tracks: current setting, 79% no node, 12% in tracks that survive
+cleaning, 8% in tracks under 5 frames, 1% removed by the turn cut. At 0.00013 with N = 10: 39% no node, 30% survive,
+17% removed by the turn cut, 14% in tracks under 5 frames.
+
+- A lower threshold raises clean recall 2.5 times and costs little time (the ILP solve goes from 0.7 s to 27 s, total
+  unchanged at about 2.3 minutes) but doubles peak memory (6.9 GB), which limits how many movies run at once.
+- The new bottleneck is cleaning: 31% of annotated spots are in raw tracks that the minimum-span rule or the turn cut
+  then removes. Linking given a detection also falls (94% to 81%) and moving-track precision falls (67% to 36%), so
+  the ILP and cleaning rules tuned on sparse detections need retuning for the denser candidate set.
+- One movie only, and a dim one; the sg1035 movies have about twice the detections at this setting.
+
+**Stress test: sg1035_Well4_1016 (the densest tuning movie), same setting.**
+
+| | Current (0.00017, N = 5) | 0.00013, N = 10 |
+|---|---|---|
+| Detections after the density filter | 9,839 | 47,620 |
+| Candidate nodes / edges | | 36,347 / 232,620 |
+| Detection recall | 0.40 | 0.70 |
+| Clean-track recall | 0.29 | 0.33 |
+| Linking given detection, raw / clean | 96% / 84% | 90% / 50% |
+| Moving clean tracks, share matched by manual | 15, 20% | 122, 3% |
+| Run time (ILP solve) / peak memory | 139 s (8 s) / 3.8 GB | 709 s (594 s) / 7.4 GB |
+
+- Lowering the threshold gains 30 points of detection recall here but only 4 of clean-track recall: 28% of the
+  annotated spots are in raw tracks removed by the turn cut and 7% in tracks under 5 frames (current setting: 2% and
+  6%). Of the raw tracks with at least 5 frames that hold annotated spots and are removed by the turn cut (9 tracks),
+  two thirds have under half of their nodes on annotated particles, i.e. the ILP linked an annotated particle onto
+  unannotated nodes; the tracks that survive cleaning have a median turn of 1.25 rad, close to the 1.4 cutoff, so
+  pixel-quantized positions may also inflate turns (a hypothesis, from 15 tracks).
+- The ILP solve dominates the cost in dense movies (8 s to 594 s with 232,620 candidate edges) and memory doubles.
+  The ILP edge settings (a link is selected when 3 x flow offset - 72 is negative, that is offsets under about 24 px
+  of the flow-predicted position) were tuned on sparse detections; in dense movies a tighter setting should reduce
+  hopping onto distractors and the solve time, and is the natural place for optical flow to matter.
+
+## 4i. Tighter ILP edge constant, and how well the optical flow predicts the annotated motion (2026-12-09)
+
+`EDGE_CONST=-36` at 0.00013 with N = 10 (`results_t00013_n10_e36`), compared with the default -72 and the current setting.
+
+| | sg100_Well1_1001: current / -72 / -36 | sg1035_Well4_1016: current / -72 / -36 |
+|---|---|---|
+| Clean-track recall of spots | 0.12 / 0.30 / 0.19 | 0.29 / 0.33 / 0.30 |
+| Linking given detection, raw | 94% / 81% / 71% | 96% / 90% / 86% |
+| Manual tracks with at least half their spots in one clean track | 7% / 22% / 14% | 12% / 25% / 19% |
+| Moving clean tracks, share matched by manual | 15, 67% / 84, 36% / 28, 50% | 15, 20% / 122, 3% / 8, 38% |
+| ILP solve time | 0.7 / 27 / 21 s | 8.5 / 594 / 482 s |
+
+Tightening the constant raises the share of matched moving tracks but lowers recall and linking, and it cuts the
+solve time only modestly (candidate edges still come from `max_edge_distance` 30). It is not a clear win.
+
+Why: the flow does not predict the motion of fast particles. From 3,726 consecutive annotated pairs in the eight
+tuning movies, the error of predicting the next position (flow sampled at the annotated spot, `flow_raw` as stored):
+
+| True step (px per frame) | No motion | Optical flow | Constant velocity (previous step) | Pairs |
+|---|---|---|---|---|
+| 0 to 2 | 1.2 | 1.2 | 2.9 | 465 |
+| 2 to 5 | 3.4 | 1.9 | 4.4 | 678 |
+| 5 to 10 | 7.5 | 3.5 | 4.7 | 977 |
+| 10 to 20 | 13.7 | 12.2 | 5.2 | 1,197 |
+| over 20 | 23.4 | 23.4 | 7.4 | 364 |
+
+Median error in px. Pooled, the flow halves the error against no motion (3.9 versus 8.4 px) and puts 56% of
+predictions within 5 px, but for steps over 10 px per frame (42% of the annotated pairs) it is no better than assuming
+no motion, while constant velocity stays at 5 to 7 px. The ILP edge cost uses the flow offset (3 x offset - 72), so
+links of fast particles get a high cost, which is why a tighter constant loses them. Candidate fixes to test:
+a cost that uses the better of the flow and constant-velocity predictions, a flow computed with parameters suited to
+9 to 20 px steps (a larger window or more pyramid levels), or the ILP without flow as the arm D baseline.
+
+Tracks with pauses (3,271 annotated pairs that have a previous step; a step of 2 px per frame or less is a pause).
+Median prediction error in px, and the share of true links whose offset would stay under the ILP edge threshold:
+
+| Context | Share of pairs | No motion | Flow | Constant velocity | Best of flow and constant velocity | True links under 12 px: flow / constant velocity / best |
+|---|---|---|---|---|---|---|
+| move to move | 78% | 10.0 | 5.3 | 5.0 | 3.2 | 69% / 88% / 95% |
+| move to pause | 8% | 1.2 | 1.3 | 4.8 | 1.3 | 100% / 92% / 100% |
+| pause to move | 7% | 4.9 | 2.6 | 5.0 | 2.5 | 91% / 88% / 93% |
+| pause to pause | 6% | 1.1 | 1.0 | 1.3 | 0.8 | 100% / 100% / 100% |
+
+The flow handles pauses and the transitions in and out of them well, which is where constant velocity (the previous
+step) is poor, so the two predictors fail in different places. The flow's problem is fast, steady movement. At the
+default constant (-72, offsets under about 24 px) both accept at least 94% of true links in every context, so the
+loss at -72 comes from distractors competing with true links, not from true links being too expensive. A cost based
+on constant velocity needs a track's history, which a first-order ILP edge cost does not have, so the "best of both"
+column is an upper bound for what a better flow could reach, not a ready-made edge cost.
+
 ## 5. How the GT will be used
 
 **Benchmark plan (agreed 2026-12-09), to start once the 16 manual movies are done.** Five arms, A to E (note that D

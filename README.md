@@ -59,8 +59,10 @@ The commands below assume `TrainTracks.toml` is set up and `DS` points at the ex
 
 Refresh `batch_summary.csv` from the per-movie metadata at any time with
 `python scripts/batch_pipeline.py --summarize-only`. To try other detection settings without touching the reference
-results, run step 1 with `--threshold` and/or `--blob-filter` and an explicit `--output-dir` (one folder per setting,
-for example `--threshold 0.00013 --blob-filter 10 --output-dir "$DS/results_t00013_n10"`); the values used are stored
+results, run step 1 with `--threshold` and/or `--blob-filter` (detection) and `--edge-selected-constant` and/or
+`--max-edge-distance` (ILP linking) and an explicit `--output-dir` (one folder per setting, for example
+`--threshold 0.00013 --blob-filter 10 --output-dir "$DS/results_t00013_n10"`); `scripts/run_detection_setting.sh`
+wraps this with standard folder and log names. The values used are stored
 in each movie's `metadata.json` and in `batch_summary.csv`. The tracking pipeline (step 1) and the organelle
 segmentation (step 3) can be resumed with `--skip-existing`. The pipeline writes each movie to
 `<movie>.partial` and renames it only when complete, so a killed run never leaves a half-written movie;

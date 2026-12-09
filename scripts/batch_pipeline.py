@@ -225,14 +225,23 @@ def effective_detection_params(overrides: dict | None = None) -> dict:
     return params
 
 
+def effective_tracking_params(overrides: dict | None = None) -> dict:
+    """The reference ``TRACKING_PARAMS`` with any command-line overrides applied (None values are ignored)."""
+    params = dict(TRACKING_PARAMS)
+    params.update({k: v for k, v in (overrides or {}).items() if v is not None})
+    return params
+
+
 def process_movie(
     movie_path: Path, output_root: Path, overwrite: bool, skip_existing: bool = False,
-    detection_overrides: dict | None = None,
+    detection_overrides: dict | None = None, tracking_overrides: dict | None = None,
 ) -> dict:
     """Run the full pipeline on one movie.
 
     ``detection_overrides`` (for example ``{"threshold": 0.00013, "blob_filter": 10}``) replaces entries of
-    ``DETECTION_PARAMS`` for this run only; the values used are recorded in ``metadata.json``.
+    ``DETECTION_PARAMS`` for this run only; ``tracking_overrides`` (for example
+    ``{"edge_selected_constant": -36.0, "max_edge_distance": 20.0}``) does the same for ``TRACKING_PARAMS``.
+    The values used are recorded in ``metadata.json``.
 
     Everything is written to ``<movie>.partial`` and renamed to ``<movie>`` only when the movie is
     complete, so an interrupted job (crash, killed cluster task) never leaves a half-written movie
@@ -241,6 +250,7 @@ def process_movie(
     """
     movie_id = movie_id_of(movie_path)
     det_params = effective_detection_params(detection_overrides)
+    track_params = effective_tracking_params(tracking_overrides)
     run_id = make_run_id()
     final_out = output_root / movie_id
     movie_out = output_root / f"{movie_id}.partial"
@@ -300,7 +310,7 @@ def process_movie(
     sw.lap("flow_s")
 
     # Candidate graph and solve
-    solution_nx, cand_stats = run_tracking(blobs_df, flow_raw, T, TRACKING_PARAMS)
+    solution_nx, cand_stats = run_tracking(blobs_df, flow_raw, T, track_params)
     print(
         f"Candidate graph: {cand_stats['n_candidate_nodes']} nodes, "
         f"{cand_stats['n_candidate_edges']} edges"
@@ -384,7 +394,7 @@ def process_movie(
         **metrics,
         "detection_params": det_params,
         "flow_params": FLOW_PARAMS,
-        "tracking_params": TRACKING_PARAMS,
+        "tracking_params": track_params,
         "posthoc_params": {
             "min_span_for_score": MIN_SPAN_FOR_SCORE,
             "min_span_keep": MIN_SPAN_KEEP,
@@ -447,6 +457,8 @@ def write_summary(records: list[dict], path: Path) -> None:
         "n_detections_kept",
         "detect_threshold",
         "detect_blob_filter",
+        "edge_selected_constant",
+        "max_edge_distance",
     ]
     # The post-hoc counts are stored under "posthoc_results"; lift them to the top level so they
     # reach the columns above (they were silently blank before).
@@ -456,6 +468,8 @@ def write_summary(records: list[dict], path: Path) -> None:
             **rec.get("posthoc_results", {}),
             "detect_threshold": rec.get("detection_params", {}).get("threshold"),
             "detect_blob_filter": rec.get("detection_params", {}).get("blob_filter"),
+            "edge_selected_constant": rec.get("tracking_params", {}).get("edge_selected_constant"),
+            "max_edge_distance": rec.get("tracking_params", {}).get("max_edge_distance"),
         }
         for rec in records
     ]
@@ -470,6 +484,7 @@ def _movie_job(job: dict) -> dict:
     return process_movie(
         Path(job["movie_path"]), Path(job["output_root"]), job["overwrite"], job["skip_existing"],
         detection_overrides=job.get("detection_overrides"),
+        tracking_overrides=job.get("tracking_overrides"),
     )
 
 
@@ -530,6 +545,17 @@ def main() -> int:
              "more detections over the movie (default: %s). Needs an explicit --output-dir." % DETECTION_PARAMS["blob_filter"],
     )
     parser.add_argument(
+        "--edge-selected-constant", type=float, default=None,
+        help="Override the ILP edge constant (default: %s). A link is selected when edge_selected_weight x "
+             "flow offset + this constant is negative, so a less negative value allows fewer, shorter links. "
+             "Needs an explicit --output-dir." % TRACKING_PARAMS["edge_selected_constant"],
+    )
+    parser.add_argument(
+        "--max-edge-distance", type=float, default=None,
+        help="Override the largest candidate link in px per frame of gap (default: %s). Smaller values give fewer "
+             "candidate edges and a faster solve. Needs an explicit --output-dir." % TRACKING_PARAMS["max_edge_distance"],
+    )
+    parser.add_argument(
         "--summarize-only",
         action="store_true",
         help="Do not run anything; rebuild batch_summary.csv from the metadata.json files in the output folder",
@@ -538,9 +564,13 @@ def main() -> int:
 
     detection_overrides = {"threshold": args.threshold, "blob_filter": args.blob_filter}
     detection_overrides = {k: v for k, v in detection_overrides.items() if v is not None}
-    if detection_overrides and args.output_dir is None:
-        parser.error("--threshold / --blob-filter change the pipeline output: give an explicit --output-dir "
-                     "(one folder per setting) so the reference results are not overwritten")
+    tracking_overrides = {"edge_selected_constant": args.edge_selected_constant,
+                          "max_edge_distance": args.max_edge_distance}
+    tracking_overrides = {k: v for k, v in tracking_overrides.items() if v is not None}
+    if (detection_overrides or tracking_overrides) and args.output_dir is None:
+        parser.error("--threshold / --blob-filter / --edge-selected-constant / --max-edge-distance change the "
+                     "pipeline output: give an explicit --output-dir (one folder per setting) so the reference "
+                     "results are not overwritten")
 
     cfg = load_paths(require=False)
     if args.input_dir is not None:
@@ -591,7 +621,8 @@ def main() -> int:
     print(f"Output root: {output_dir}")
     print(f"Resources: {jobs} movie(s) at once, {res.threads_per_job} thread(s) each")
     print(f"Reference tracking run: {REFERENCE_RUN_ID}")
-    print(json.dumps(json_safe(TRACKING_PARAMS), indent=2))
+    print(json.dumps(json_safe(effective_tracking_params(tracking_overrides)), indent=2)
+          + (f"  (overrides: {tracking_overrides})" if tracking_overrides else ""))
     det_params = effective_detection_params(detection_overrides)
     print(f"Detection threshold: {det_params['threshold']}, density filter N: {det_params['blob_filter']}"
           + (f"  (overrides: {detection_overrides})" if detection_overrides else ""))
@@ -599,7 +630,7 @@ def main() -> int:
     job_list = [
         {"id": movie_id_of(m), "movie_path": str(m), "output_root": str(output_dir),
          "overwrite": args.overwrite, "skip_existing": args.skip_existing,
-         "detection_overrides": detection_overrides}
+         "detection_overrides": detection_overrides, "tracking_overrides": tracking_overrides}
         for m in movies
     ]
 
