@@ -41,6 +41,18 @@ Items in a tier are roughly ordered; tiers are not.
 
 ## Tier 2 - method quality (affects accuracy, not correctness)
 
+- [ ] **Two-scale flow cost for fast particles** (idea from the observer, 2026-12-09). Compute a second, coarse flow
+      suited to 10 to 25 px steps (candidate settings in `scripts/flow_error_vs_manual.py`, round 2) and give every
+      candidate edge `flow_offset = min(offset_slow, offset_fast + penalty)`, where `offset_*` is the distance from the
+      target to the position predicted by that flow (`add_flow_dist_attr` in `tracking.py`; first order, so no ILP
+      change is needed). The penalty or a gate (use the fast flow only where it reports large motion) limits extra
+      false links. Why it matters: the clean tracks recover fast spots far less often than slow ones (1001, current
+      setting: 0.20 for 0-5, 0.14 for 5-10, 0.06 for 10-20, 0.03 for over 20 px per frame), and the observer's
+      cotracking result says lysosome-associated tracks are faster, so a speed bias in the clean set bears on that
+      result. First test it offline: for annotated pairs with detections at both ends, rank the true target among the
+      candidates under each cost (distance only, slow flow, fast flow, min of both) and report top-1 accuracy by speed
+      (`link_ranking_vs_manual.py`, not written yet).
+
 - [ ] **Drop the top rows of every movie (imaging artifact).** Add a `drop_top_rows` setting (use 3) that discards
       detections with y below N right after detection, before the density filter and the candidate graph; record it
       in `metadata.json` and state it in the methods. Do it once, in the frozen re-run after the full manual

@@ -546,6 +546,71 @@ loss at -72 comes from distractors competing with true links, not from true link
 on constant velocity needs a track's history, which a first-order ILP edge cost does not have, so the "best of both"
 column is an upper bound for what a better flow could reach, not a ready-made edge cost.
 
+## 4j. Flow tuning, first round (2026-12-09)
+
+`scripts/flow_error_vs_manual.py` on sg100_Well1_1001 and sg1035_Well4_1016 (1,280 annotated consecutive pairs; the
+baseline reproduces the stored flow exactly, checked at three frames). Median error of the flow's prediction of the
+next annotated position, in px, by true step size (px per frame):
+
+| Flow setting | 0 to 2 | 2 to 5 | 5 to 10 | 10 to 20 | over 20 | All | Within 12 px, 10 to 20 / over 20 |
+|---|---|---|---|---|---|---|---|
+| No motion (reference) | 1.1 | 3.1 | 7.4 | 13.7 | 23.7 | 8.4 | |
+| Constant velocity (reference) | 2.2 | 4.0 | 5.1 | 5.1 | 6.6 | 4.3 | |
+| Baseline (current: 15 px window, raw image) | 1.1 | 1.9 | 4.0 | 11.5 | 23.7 | 4.0 | 53% / 11% |
+| 31 px window, raw image | 1.0 | 2.3 | 6.1 | 13.7 | 23.8 | 6.6 | 28% / 0% |
+| 51 px window, raw image | 0.9 | 2.7 | 6.9 | 13.8 | 23.7 | 8.0 | 24% / 0% |
+| 31 px window, background-subtracted image | 1.1 | 1.9 | 3.4 | 10.1 | 22.3 | 3.5 | 61% / 17% |
+
+- Larger windows make the flow worse at every step size above 2 px, so they are not the fix.
+- Computing the flow on the background-subtracted image helps a little (3.5 px overall) but still predicts the
+  fastest steps (over 20 px per frame) no better than "no motion". Dense Farneback flow does not follow small puncta
+  across 15 to 25 px.
+- A second round of settings (smaller windows, a blur so puncta are larger, a sixth pyramid level, no temporal
+  smoothing, all on the background-subtracted image) is in the script as `preprocessed_win15`, `preprocessed_win9`,
+  `preprocessed_blur2`, `preprocessed_blur3_win21`, `preprocessed_blur2_levels6`, `preprocessed_blur2_nosmooth`.
+  If none brings the over-10 px rows near the constant-velocity 5 to 7 px, the flow will help slow and medium
+  particles (and pauses) but not fast ones, and fast particles would need a track-level step (linking short
+  tracklets with a constant-velocity extrapolation) instead of a better flow.
+
+How fast are the annotated particles (8 tuning movies, 3,960 annotated steps in 265 tracks, speed over the frame gap):
+median 8.2 px per frame (sg100 8.6, sg1035 6.9). Steps of 0 to 2, 2 to 5, 5 to 10, 10 to 20 and over 20 px per frame
+are 14%, 18%, 27%, 31% and 9% of all steps. Steps above 10 px per frame are 43% of sg100 steps and 31% of sg1035
+steps. Per track, 3% have a median speed under 2, 13% 2 to 5, 42% 5 to 10, 39% 10 to 20 and 3% over 20 px per frame;
+95% of tracks take at least one step above 10 px per frame, 50% at least one above 20, and 38% are faster than
+10 px per frame for most of their steps. So the 10 to 20 px range, where the flow is only partly right, matters far
+more than the very fast over-20 px range (9% of steps).
+
+## 4k. Flow tuning, second round: the flow can be fixed (2026-12-09)
+
+Same script and pairs as 4j (sg100_Well1_1001 and sg1035_Well4_1016, 1,280 annotated consecutive pairs), settings that
+use the background-subtracted image. Median flow error in px by true step size (px per frame), and the share of pairs
+within 12 px:
+
+| Flow setting | 0 to 2 | 2 to 5 | 5 to 10 | 10 to 20 | over 20 | All | Within 12 px: 10 to 20 / over 20 / all |
+|---|---|---|---|---|---|---|---|
+| Constant velocity (reference) | 2.2 | 4.0 | 5.1 | 5.1 | 6.6 | 4.3 | |
+| Baseline (current: raw image, 15 px window, smoothing 0.7) | 1.1 | 1.9 | 4.0 | 11.5 | 23.7 | 4.0 | 53% / 11% / 75% |
+| Background-subtracted image, 15 px window | 1.2 | 1.8 | 2.4 | 3.9 | 12.2 | 2.6 | 83% / 49% / 89% |
+| Background-subtracted, 9 px window | 1.2 | 1.7 | 2.1 | 3.5 | 8.8 | 2.3 | 89% / 57% / 91% |
+| Background-subtracted, blur 2 | 1.1 | 1.6 | 2.1 | 3.5 | 10.9 | 2.3 | 85% / 51% / 90% |
+| Background-subtracted, blur 2, 6 pyramid levels | 1.1 | 1.6 | 2.1 | 3.4 | 7.9 | 2.3 | 85% / 58% / 90% |
+| **Background-subtracted, blur 2, no temporal smoothing** | 1.1 | 1.4 | 1.8 | **2.3** | **6.4** | **1.7** | 84% / 56% / 90% |
+
+- The flow becomes much better than constant velocity at every speed (2.3 against 5.1 px for 10 to 20 px steps, 6.4
+  against 6.6 for over 20), with no loss for slow steps and pauses.
+- The three factors that mattered: computing the flow on the background-subtracted image instead of the raw image
+  (round 1 gave only a small gain because it also used a 31 px window); smaller windows (9 to 15 px, not 31 or 51);
+  and switching off the temporal smoothing, which blends in 30% of the previous flow and hurts changing motion.
+  Blur and a sixth pyramid level help a little, mostly for steps over 20 px.
+- Caveats: two movies, tuning movies only; the error is sampled at the annotated spot, while the pipeline uses the mean
+  flow over a detection's region, so the end-to-end effect still has to be measured; settings were chosen on these
+  pairs and should be checked on the other tuning movies. A third round of combinations is in the script
+  (`preprocessed_win9_nosmooth`, `preprocessed_blur2_levels6_nosmooth`, `preprocessed_win9_blur2_levels6_nosmooth`,
+  `preprocessed_blur1_levels6_nosmooth`, `preprocessed_blur2_levels7_nosmooth`,
+  `preprocessed_blur2_levels6_nosmooth_noclahe`).
+- Next: make the pipeline able to use such a flow (source, window, blur, levels and smoothing as options, defaults
+  unchanged) and re-run the 0.00013 / N = 10 setting end to end.
+
 ## 5. How the GT will be used
 
 **Benchmark plan (agreed 2026-12-09), to start once the 16 manual movies are done.** Five arms, A to E (note that D

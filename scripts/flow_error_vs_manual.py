@@ -21,7 +21,7 @@ Usage:
     python scripts/flow_error_vs_manual.py --check-baseline                   # baseline must reproduce the stored flow
     python scripts/flow_error_vs_manual.py --frames 8 24                      # only frames 8 to 24 (faster)
 
-Writes flow_error_vs_manual.csv (one row per configuration, step bin and movie set) to the manual GT folder.
+Writes flow_error_vs_manual[_<tag>].csv (one row per configuration and step bin) to the manual GT folder.
 """
 
 from __future__ import annotations
@@ -54,6 +54,27 @@ CONFIGS = {
     "win31_levels6": dict(winsize=31, levels=6, pyr_scale=0.5),
     "no_clahe": dict(clahe=False),
     "preprocessed_win31": dict(winsize=31, source="preprocessed"),
+    # Second round (after the first results: bigger windows on the raw image were worse, the background-subtracted
+    # image with a 31 px window was a little better; small puncta may need smaller windows or a blur).
+    "preprocessed_win15": dict(source="preprocessed"),
+    "preprocessed_win9": dict(winsize=9, source="preprocessed"),
+    "preprocessed_blur2": dict(source="preprocessed", blur_sigma=2.0),
+    "preprocessed_blur3_win21": dict(winsize=21, source="preprocessed", blur_sigma=3.0),
+    "preprocessed_blur2_levels6": dict(levels=6, pyr_scale=0.5, source="preprocessed", blur_sigma=2.0),
+    "preprocessed_blur2_nosmooth": dict(source="preprocessed", blur_sigma=2.0, temporal_smoothing_sigma=1.0),
+    # Third round: combine what worked in round 2 (background-subtracted input, small window, blur, no temporal
+    # smoothing, a sixth pyramid level).
+    "preprocessed_win9_nosmooth": dict(winsize=9, source="preprocessed", temporal_smoothing_sigma=1.0),
+    "preprocessed_blur2_levels6_nosmooth": dict(levels=6, pyr_scale=0.5, source="preprocessed", blur_sigma=2.0,
+                                                temporal_smoothing_sigma=1.0),
+    "preprocessed_win9_blur2_levels6_nosmooth": dict(winsize=9, levels=6, pyr_scale=0.5, source="preprocessed",
+                                                      blur_sigma=2.0, temporal_smoothing_sigma=1.0),
+    "preprocessed_blur1_levels6_nosmooth": dict(levels=6, pyr_scale=0.5, source="preprocessed", blur_sigma=1.0,
+                                                temporal_smoothing_sigma=1.0),
+    "preprocessed_blur2_levels7_nosmooth": dict(levels=7, pyr_scale=0.5, source="preprocessed", blur_sigma=2.0,
+                                                temporal_smoothing_sigma=1.0),
+    "preprocessed_blur2_levels6_nosmooth_noclahe": dict(levels=6, pyr_scale=0.5, source="preprocessed", blur_sigma=2.0,
+                                                         temporal_smoothing_sigma=1.0, clahe=False),
 }
 
 
@@ -130,6 +151,8 @@ def compute_flow(gray: np.ndarray, p: dict, frames: range) -> dict[int, np.ndarr
     norm = np.zeros(gray.shape, np.uint8) if hi == lo else ((gray - lo) / (hi - lo) * 255).astype(np.uint8)
 
     def prep(frame):
+        if p.get("blur_sigma"):
+            frame = cv2.GaussianBlur(frame, (0, 0), p["blur_sigma"])  # makes small puncta big enough for larger steps
         if not p.get("clahe", True):
             return frame
         return (equalize_adapthist(frame, kernel_size=list(p["kernel_size"]), clip_limit=p["clip_limit"]) * 255).astype(np.uint8)
@@ -158,6 +181,7 @@ def main() -> None:
                     help="First and last frame t of the transitions t -> t+1 to use (default 0 31)")
     ap.add_argument("--check-baseline", action="store_true",
                     help="Compare the baseline flow with the stored flow.zarr of the first movie and stop")
+    ap.add_argument("--tag", default="", help="Added to the output file name, so a second run does not overwrite the first")
     ap.add_argument("--include-held-out", action="store_true")
     ap.add_argument("--raw-root", type=Path)
     ap.add_argument("--results-root", type=Path)
@@ -235,7 +259,7 @@ def main() -> None:
     print(ref[["pairs", "no_motion", "const_velocity"]].reindex(STEP_LABELS + ["all"]).round(1).to_string())
     print("\nShare of pairs with flow error under 12 px:")
     print(result.pivot(index="config", columns="step_bin", values="flow_within_12px").reindex(index=args.configs)[STEP_LABELS + ["all"]].round(2).to_string())
-    out = manual_dir / "flow_error_vs_manual.csv"
+    out = manual_dir / (f"flow_error_vs_manual_{args.tag}.csv" if args.tag else "flow_error_vs_manual.csv")
     result.assign(movies=",".join(movies)).to_csv(out, index=False)
     print(f"\nWrote {out}")
 
