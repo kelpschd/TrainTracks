@@ -97,6 +97,14 @@ Items in a tier are roughly ordered; tiers are not.
         to follow bleaching. Check the estimator against the old hand-picked per-movie thresholds, fit k on tuning
         movies, then validate on the held-out wells. First wait for `scripts/detection_recall_vs_manual.py` to show
         whether the threshold, the density filter, or faintness causes the missed spots.
+        UPDATE 2026-12-09 (diagnostic on 5 tuning movies so far, see `detection_recall_vs_manual.py`): the recall
+        versus threshold curves are nearly identical across movies, and the annotated spots are equally bright in all
+        of them (preprocessed median 38 to 42 detected, 27 to 29 missed), while detections per frame at a fixed
+        threshold vary about 6 times. So the variation between movies is in unannotated puncta and noise, not in the
+        particles of interest. Scaling the threshold to noise could therefore RAISE it in noisy movies and lose
+        annotated particles. Try first: one lower fixed threshold (about 0.00010 to 0.00013) with a milder density
+        filter (N = 10 costs 1 to 4 points of recall there; N = 5 costs 5 to 18), and let the ILP, cleaning and the
+        moving rule handle the extra detections. Test end to end before deciding.
       - Keep everything else frozen (ILP settings, cleaning rules) so only detection changes; then repeat the best
         settings with the reviewed rules from the item above.
       - Score each setting by detection recall, track recall and edge recall (raw and clean), and recall by speed;

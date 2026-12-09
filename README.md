@@ -58,7 +58,10 @@ The commands below assume `TrainTracks.toml` is set up and `DS` points at the ex
 | 6. Pool cotracking | `python cotracking/summarize_cotracking_velocity.py "$DS/results/cotracking"` | `cotracking/summary/` tables (read by the analysis qmd; figures are made there) |
 
 Refresh `batch_summary.csv` from the per-movie metadata at any time with
-`python scripts/batch_pipeline.py --summarize-only`. The tracking pipeline (step 1) and the organelle
+`python scripts/batch_pipeline.py --summarize-only`. To try other detection settings without touching the reference
+results, run step 1 with `--threshold` and/or `--blob-filter` and an explicit `--output-dir` (one folder per setting,
+for example `--threshold 0.00013 --blob-filter 10 --output-dir "$DS/results_t00013_n10"`); the values used are stored
+in each movie's `metadata.json` and in `batch_summary.csv`. The tracking pipeline (step 1) and the organelle
 segmentation (step 3) can be resumed with `--skip-existing`. The pipeline writes each movie to
 `<movie>.partial` and renames it only when complete, so a killed run never leaves a half-written movie;
 a movie folder is complete if and only if it contains `metadata.json`. Cotracking caches its organelle

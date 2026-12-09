@@ -121,12 +121,16 @@ held-out wells (6, 7, 8, and 5) stay unexamined.
 | sg100_Well7_1026 | 2026-12-08 | 50 | 666 | Frames 0 to 32, track length 4 to 33 (median 12); held-out well, not yet scored or examined |
 | sg1035_Well2_1006 | 2026-12-08 | 9 | 142 | Frames 0 to 31, track length 7 to 29 (median 16); tuning movie; only tracks the observer felt confident about |
 | sg1035_Well4_1016 | 2026-12-08 | 16 | 216 | Frames 0 to 32, track length 6 to 33 (median 11); tuning movie |
-| sg100_Well1_1002 | 2026-12-09 | 31 | 504 | Frames 0 to 33, track length 3 to 32 (median 16); tuning; one track under 4 frames |
+| sg100_Well1_1002 | 2026-12-09 | 30 | 501 | Frames 0 to 33, track length 4 to 32 (median 16); tuning; one 3-spot track removed on 2026-12-09 (original in `_edits/`) |
 | sg1035_Well2_1008 | 2026-12-09 | 20 | 328 | Frames 0 to 32, track length 5 to 33 (median 13.5); tuning |
 | sg100_Well3_1009 | 2026-12-09 | 43 | 551 | Frames 0 to 32, track length 4 to 30 (median 11); tuning |
 | sg1035_Well4_1013 | 2026-12-09 | 21 | 325 | Frames 0 to 32, track length 6 to 33 (median 15); tuning |
 | sg1035_Well6_1022 | 2026-12-09 | 29 | 398 | Frames 0 to 32, track length 4 to 31 (median 12); held-out well, not examined |
-| sg1035_Well8_1030 | 2026-12-09 | 17 | 237 | Held-out well, not examined; the file is currently named `sg1035_Well6_1030.csv` (its image name says Well8) and needs renaming |
+| sg100_Well5_1020 | 2026-12-09 | 61 | 826 | Frames 0 to 32, track length 4 to 33 (median 11); held-out well, not examined |
+| sg1035_Well6_1023 | 2026-12-09 | 21 | 335 | Frames 0 to 32, track length 4 to 33 (median 14); held-out well, not examined |
+| sg1035_Well8_1029 | 2026-12-09 | 18 | 292 | Frames 0 to 32, track length 6 to 33 (median 12); held-out well, not examined |
+| sg100_Well7_1028 | 2026-12-09 | 36 | 478 | Frames 0 to 32, track length 4 to 33 (median 12); held-out well, not examined; one double-click row removed on 2026-12-09 (original in `_edits/`) |
+| sg1035_Well8_1030 | 2026-12-09 | 17 | 237 | Frames 0 to 32, track length 6 to 27 (median 14); held-out well, not examined; file renamed from `sg1035_Well6_1030.csv` |
 
 All other movies: not yet annotated.
 
@@ -409,6 +413,37 @@ Intervals come from a bootstrap over movies, pooling spots.
   moving-rule tracks match your annotation much less in sg1035 (28% against 64%).
 - Raw linking given a detection is 93% or better in every movie. The loss is detection (pooled recall 0.34) and,
   to a smaller extent, cleaning.
+
+## 4g. Detection recall against threshold and density filter, 8 tuning movies (2026-12-09)
+
+`scripts/detection_recall_vs_manual.py`, run on the eight tuning movies (output `detection_recall_vs_manual.csv` in the
+manual GT folder). Recall is the share of manual spots with a detection within 10 px in the same frame. Median over the
+eight movies, with the range in brackets; chance-corrected recall removes the share of spots that a random detection
+would hit, which matters once there are thousands of detections per frame.
+
+| LoG threshold | Density filter | Recall | Chance-corrected recall | Detections per frame (median) |
+|---|---|---|---|---|
+| 0.00017 (current) | N = 5 (current) | 0.36 (0.25 to 0.44) | 0.35 (0.24 to 0.43) | 144 |
+| 0.00017 | N = 10 | 0.39 (0.27 to 0.48) | 0.38 (0.26 to 0.46) | 228 |
+| 0.00013 | N = 5 | 0.60 (0.51 to 0.68) | 0.58 (0.50 to 0.66) | 536 |
+| 0.00013 | N = 10 | 0.70 (0.59 to 0.75) | 0.67 (0.57 to 0.72) | 774 |
+| 0.00013 | none | 0.72 (0.61 to 0.76) | 0.69 (0.58 to 0.72) | 1,256 |
+| 0.0001 | N = 5 | 0.74 (0.66 to 0.81) | 0.71 (0.60 to 0.78) | 1,892 |
+| 0.0001 | N = 10 | 0.89 (0.85 to 0.92) | 0.87 (0.82 to 0.91) | 2,962 |
+| 0.0001 | none | 0.93 (0.88 to 0.96) | 0.90 (0.84 to 0.94) | 4,547 |
+| 0.00021 | N = 10 | 0.20 (0.11 to 0.36) | 0.20 (0.10 to 0.35) | 94 |
+
+- The threshold is the main limit on detection. Going from the current setting to 0.00013 with N = 10 roughly doubles
+  recall (0.36 to 0.70) at about 5 times the detections; 0.0001 with N = 10 gives 0.89 at about 20 times.
+- The density filter costs recall of 4 points (N = 5), 1 point (N = 10) and none (N = 20) at 0.00017; 10, 2 and 0 at
+  0.00013; 19, 3 and 0 at 0.0001. At 0.00005 N = 5 deletes nearly everything. N = 10 halves the detections and loses
+  little, so it is the better partner for a lower threshold.
+- The curves are similar in all eight movies and in both conditions (sg1035 recall is equal to or a few points
+  higher than sg100 at the same settings). The annotated particles are about equally bright everywhere (preprocessed
+  median 38 to 42 where detected, 27 to 29 where missed), so a noise-scaled adaptive threshold is not obviously
+  needed; a single lower threshold is the first thing to test.
+- Detection recall is not the end metric. More detections cost runtime and may add false links; the next step is an
+  end-to-end sweep through the ILP, cleaning and the moving rule.
 
 ## 5. How the GT will be used
 

@@ -218,10 +218,21 @@ def movie_id_of(movie_path: Path) -> str:
     return movie_path.name[:-5] if movie_path.name.endswith(".zarr") else movie_path.stem
 
 
+def effective_detection_params(overrides: dict | None = None) -> dict:
+    """The reference ``DETECTION_PARAMS`` with any command-line overrides applied (None values are ignored)."""
+    params = dict(DETECTION_PARAMS)
+    params.update({k: v for k, v in (overrides or {}).items() if v is not None})
+    return params
+
+
 def process_movie(
-    movie_path: Path, output_root: Path, overwrite: bool, skip_existing: bool = False
+    movie_path: Path, output_root: Path, overwrite: bool, skip_existing: bool = False,
+    detection_overrides: dict | None = None,
 ) -> dict:
     """Run the full pipeline on one movie.
+
+    ``detection_overrides`` (for example ``{"threshold": 0.00013, "blob_filter": 10}``) replaces entries of
+    ``DETECTION_PARAMS`` for this run only; the values used are recorded in ``metadata.json``.
 
     Everything is written to ``<movie>.partial`` and renamed to ``<movie>`` only when the movie is
     complete, so an interrupted job (crash, killed cluster task) never leaves a half-written movie
@@ -229,6 +240,7 @@ def process_movie(
     ``skip_existing`` returns the stored metadata of an already complete movie.
     """
     movie_id = movie_id_of(movie_path)
+    det_params = effective_detection_params(detection_overrides)
     run_id = make_run_id()
     final_out = output_root / movie_id
     movie_out = output_root / f"{movie_id}.partial"
@@ -274,8 +286,8 @@ def process_movie(
     sw.lap("load_s")
 
     # Detection
-    print(f"Detecting blobs (threshold={DETECTION_PARAMS['threshold']})...")
-    raw_blobs, blobs_df = run_detection(img_stack, DETECTION_PARAMS)
+    print(f"Detecting blobs (threshold={det_params['threshold']}, blob_filter={det_params['blob_filter']})...")
+    raw_blobs, blobs_df = run_detection(img_stack, det_params)
     blobs_df.to_csv(blobs_csv, index=False)
     print(f"Blobs: {len(raw_blobs)} raw -> {len(blobs_df)} after density filter")
     sw.lap("detection_s")
@@ -370,7 +382,7 @@ def process_movie(
         "n_blobs_input": int(len(blobs_df)),
         "long_track_min_frames": LONG_TRACK_MIN_FRAMES,
         **metrics,
-        "detection_params": DETECTION_PARAMS,
+        "detection_params": det_params,
         "flow_params": FLOW_PARAMS,
         "tracking_params": TRACKING_PARAMS,
         "posthoc_params": {
@@ -433,10 +445,20 @@ def write_summary(records: list[dict], path: Path) -> None:
         "n_tracks_removed",
         "n_tracks_kept",
         "n_detections_kept",
+        "detect_threshold",
+        "detect_blob_filter",
     ]
     # The post-hoc counts are stored under "posthoc_results"; lift them to the top level so they
     # reach the columns above (they were silently blank before).
-    rows = [{**rec, **rec.get("posthoc_results", {})} for rec in records]
+    rows = [
+        {
+            **rec,
+            **rec.get("posthoc_results", {}),
+            "detect_threshold": rec.get("detection_params", {}).get("threshold"),
+            "detect_blob_filter": rec.get("detection_params", {}).get("blob_filter"),
+        }
+        for rec in records
+    ]
     with path.open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
         writer.writeheader()
@@ -446,7 +468,8 @@ def write_summary(records: list[dict], path: Path) -> None:
 def _movie_job(job: dict) -> dict:
     """Worker entry point (module level so a spawn-based process pool can import it)."""
     return process_movie(
-        Path(job["movie_path"]), Path(job["output_root"]), job["overwrite"], job["skip_existing"]
+        Path(job["movie_path"]), Path(job["output_root"]), job["overwrite"], job["skip_existing"],
+        detection_overrides=job.get("detection_overrides"),
     )
 
 
@@ -497,11 +520,27 @@ def main() -> int:
     parser.add_argument("--num-tasks", type=int, default=None, help="Total number of shards (cluster job arrays)")
     parser.add_argument("--log-dir", type=Path, default=None, help="Per-movie logs when --jobs > 1 (default: <output>/logs)")
     parser.add_argument(
+        "--threshold", type=float, default=None,
+        help="Override the LoG detection threshold (default: %s). Needs an explicit --output-dir so the "
+             "reference results are not touched." % DETECTION_PARAMS["threshold"],
+    )
+    parser.add_argument(
+        "--blob-filter", type=int, default=None,
+        help="Override the density filter N: drop detections in any bin_size x bin_size px bin that holds N or "
+             "more detections over the movie (default: %s). Needs an explicit --output-dir." % DETECTION_PARAMS["blob_filter"],
+    )
+    parser.add_argument(
         "--summarize-only",
         action="store_true",
         help="Do not run anything; rebuild batch_summary.csv from the metadata.json files in the output folder",
     )
     args = parser.parse_args()
+
+    detection_overrides = {"threshold": args.threshold, "blob_filter": args.blob_filter}
+    detection_overrides = {k: v for k, v in detection_overrides.items() if v is not None}
+    if detection_overrides and args.output_dir is None:
+        parser.error("--threshold / --blob-filter change the pipeline output: give an explicit --output-dir "
+                     "(one folder per setting) so the reference results are not overwritten")
 
     cfg = load_paths(require=False)
     if args.input_dir is not None:
@@ -553,11 +592,14 @@ def main() -> int:
     print(f"Resources: {jobs} movie(s) at once, {res.threads_per_job} thread(s) each")
     print(f"Reference tracking run: {REFERENCE_RUN_ID}")
     print(json.dumps(json_safe(TRACKING_PARAMS), indent=2))
-    print(f"Detection threshold: {DETECTION_PARAMS['threshold']}")
+    det_params = effective_detection_params(detection_overrides)
+    print(f"Detection threshold: {det_params['threshold']}, density filter N: {det_params['blob_filter']}"
+          + (f"  (overrides: {detection_overrides})" if detection_overrides else ""))
 
     job_list = [
         {"id": movie_id_of(m), "movie_path": str(m), "output_root": str(output_dir),
-         "overwrite": args.overwrite, "skip_existing": args.skip_existing}
+         "overwrite": args.overwrite, "skip_existing": args.skip_existing,
+         "detection_overrides": detection_overrides}
         for m in movies
     ]
 
