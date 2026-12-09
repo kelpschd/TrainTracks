@@ -207,11 +207,15 @@ def main() -> None:
             t0 = time.time()
             flows = compute_flow(gray, p, frames)
             if args.check_baseline and name == "baseline" and results_root is not None:
-                stored = np.asarray(zarr.open_group(str(results_root / movie / "flow.zarr"), mode="r")["flow_raw"][frames.start])
-                print(f"baseline vs stored flow, frame {frames.start}: max abs difference "
-                      f"{np.abs(stored - flows[frames.start]).max():.6f} (0 means identical to the pipeline's flow)")
-                if args.frames == (0, 31):
-                    print("(for a bit-exact match use --frames 0 31, which starts the temporal smoothing at frame 0)")
+                stored_flow = zarr.open_group(str(results_root / movie / "flow.zarr"), mode="r")["flow_raw"]
+                # Frame 0 has no previous flow, so it does not exercise the temporal smoothing; also check later frames.
+                checks = sorted({frames.start, min(frames.start + 1, frames.stop - 1), frames.stop - 1})
+                print("baseline versus the stored flow.zarr (max abs difference; 0 means identical to the pipeline's flow):")
+                for t in checks:
+                    print(f"  frame {t:2d}: {np.abs(np.asarray(stored_flow[t]) - flows[t]).max():.6f}")
+                if frames.start != 0:
+                    print("Note: the pipeline starts its temporal smoothing at frame 0, so frames after a later "
+                          "start can differ slightly; use --frames 0 31 for an exact check.")
                 return
             err = prediction_errors(pairs, lambda t, f=flows: f.get(t))
             tables[(movie, name)] = err
