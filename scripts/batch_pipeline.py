@@ -58,8 +58,8 @@ import geff
 import numpy as np
 import zarr
 from TrainTracks.config import load_paths, to_relative
-from TrainTracks.detection import run_detection
-from TrainTracks.flow import compute_optical_flow, write_flow_zarr
+from TrainTracks.detection import preprocess_stack, run_detection
+from TrainTracks.flow import compute_optical_flow, compute_optical_flow_gray, write_flow_zarr
 from TrainTracks.parallel import run_jobs, shard, shard_from_env
 from TrainTracks.resources import peak_rss_gb, resolve_resources
 from TrainTracks.tracking import (
@@ -110,6 +110,15 @@ FLOW_PARAMS = dict(
     flags=int(cv2.OPTFLOW_FARNEBACK_GAUSSIAN),
     temporal_smoothing_sigma=0.7,
 )
+
+# Alternative flow settings, selected with --flow-preset (individual --flow-* options are applied on top).
+# "source" is "raw" (channel 0 of the raw movie, as in the reference flow) or "preprocessed" (the background-subtracted
+# image used for detection). Chosen against the manual ground truth, see docs/ground_truth.md sections 4j to 4k.
+FLOW_PRESETS = {
+    # background-subtracted image, 9 px window, blur 2, 6 pyramid levels, no temporal smoothing
+    "w9b2l6ns": dict(source="preprocessed", winsize=9, blur_sigma=2.0, levels=6, pyr_scale=0.5,
+                     temporal_smoothing_sigma=1.0),
+}
 
 TRACKING_PARAMS = dict(
     dilation_radius=5,
@@ -225,6 +234,19 @@ def effective_detection_params(overrides: dict | None = None) -> dict:
     return params
 
 
+def effective_flow_params(preset: str | None = None, overrides: dict | None = None) -> dict:
+    """The reference ``FLOW_PARAMS`` (source "raw"), then a preset from ``FLOW_PRESETS``, then command-line overrides
+    (None values are ignored)."""
+    params = dict(FLOW_PARAMS)
+    params["source"] = "raw"
+    if preset is not None:
+        if preset not in FLOW_PRESETS:
+            raise ValueError(f"Unknown flow preset {preset!r}; available: {sorted(FLOW_PRESETS)}")
+        params.update(FLOW_PRESETS[preset])
+    params.update({k: v for k, v in (overrides or {}).items() if v is not None})
+    return params
+
+
 def effective_tracking_params(overrides: dict | None = None) -> dict:
     """The reference ``TRACKING_PARAMS`` with any command-line overrides applied (None values are ignored)."""
     params = dict(TRACKING_PARAMS)
@@ -235,12 +257,14 @@ def effective_tracking_params(overrides: dict | None = None) -> dict:
 def process_movie(
     movie_path: Path, output_root: Path, overwrite: bool, skip_existing: bool = False,
     detection_overrides: dict | None = None, tracking_overrides: dict | None = None,
+    flow_preset: str | None = None, flow_overrides: dict | None = None,
 ) -> dict:
     """Run the full pipeline on one movie.
 
     ``detection_overrides`` (for example ``{"threshold": 0.00013, "blob_filter": 10}``) replaces entries of
     ``DETECTION_PARAMS`` for this run only; ``tracking_overrides`` (for example
     ``{"edge_selected_constant": -36.0, "max_edge_distance": 20.0}``) does the same for ``TRACKING_PARAMS``.
+    ``flow_preset`` / ``flow_overrides`` select the optical-flow settings (see ``effective_flow_params``).
     The values used are recorded in ``metadata.json``.
 
     Everything is written to ``<movie>.partial`` and renamed to ``<movie>`` only when the movie is
@@ -251,6 +275,7 @@ def process_movie(
     movie_id = movie_id_of(movie_path)
     det_params = effective_detection_params(detection_overrides)
     track_params = effective_tracking_params(tracking_overrides)
+    flow_params = effective_flow_params(flow_preset, flow_overrides)
     run_id = make_run_id()
     final_out = output_root / movie_id
     movie_out = output_root / f"{movie_id}.partial"
@@ -303,9 +328,34 @@ def process_movie(
     sw.lap("detection_s")
 
     # Flow
-    print("Computing optical flow...")
-    flow_raw = compute_optical_flow(img_stack, FLOW_PARAMS)
-    write_flow_zarr(flow_raw, flow_zarr)
+    if flow_params["source"] == "none":
+        print("No optical flow (source=none): link costs use the distance between detections only.")
+    else:
+        print(f"Computing optical flow (source={flow_params['source']}, winsize={flow_params['winsize']}, "
+              f"blur={flow_params.get('blur_sigma')}, levels={flow_params['levels']}, "
+              f"temporal_smoothing_sigma={flow_params['temporal_smoothing_sigma']})...")
+    if flow_params["source"] == "preprocessed":
+        flow_gray = preprocess_stack(
+            img_stack,
+            blob_channel=det_params["blob_channel"],
+            mask_channel=det_params["mask_channel"],
+            median_filter_size=det_params["median_filter_size"],
+            min_object_size=det_params["min_object_size"],
+            dilation_radius=det_params["mask_dilation_radius"],
+            apply_mask=det_params["apply_mask"],
+        )
+        flow_raw = compute_optical_flow_gray(flow_gray, flow_params)
+        del flow_gray
+    elif flow_params["source"] == "raw":
+        flow_raw = compute_optical_flow(img_stack, flow_params)
+    elif flow_params["source"] == "none":
+        # Benchmark arm D (ILP without flow): a read-only all-zero field that takes no memory. Every flow-predicted
+        # position then equals the detection's own position, so the edge cost depends on the distance alone.
+        flow_raw = np.broadcast_to(np.zeros((1, 1, 1, 2), np.float32), (T - 1, Y, X, 2))
+    else:
+        raise ValueError(f"Unknown flow source {flow_params['source']!r} (use 'raw', 'preprocessed' or 'none')")
+    if flow_params["source"] != "none":
+        write_flow_zarr(flow_raw, flow_zarr)
     print(f"Flow shape: {flow_raw.shape} (explicitly T-1 transitions)")
     sw.lap("flow_s")
 
@@ -383,7 +433,9 @@ def process_movie(
         "zarr_array_key": ZARR_ARRAY_KEY,
         "output_dir": to_relative(final_out, output_root),
         "output_blobs_csv": to_relative(final_out / blobs_csv.name, output_root),
-        "output_flow_zarr": to_relative(final_out / flow_zarr.name, output_root),
+        "output_flow_zarr": (
+            to_relative(final_out / flow_zarr.name, output_root) if flow_params["source"] != "none" else None
+        ),
         "output_geff": to_relative(final_out / tracks_geff.name, output_root),
         "output_flow_scores_csv": to_relative(final_out / flow_scores_csv.name, output_root),
         "output_clean_geff": to_relative(final_out / tracks_clean_geff.name, output_root),
@@ -393,7 +445,7 @@ def process_movie(
         "long_track_min_frames": LONG_TRACK_MIN_FRAMES,
         **metrics,
         "detection_params": det_params,
-        "flow_params": FLOW_PARAMS,
+        "flow_params": flow_params,
         "tracking_params": track_params,
         "posthoc_params": {
             "min_span_for_score": MIN_SPAN_FOR_SCORE,
@@ -459,6 +511,10 @@ def write_summary(records: list[dict], path: Path) -> None:
         "detect_blob_filter",
         "edge_selected_constant",
         "max_edge_distance",
+        "flow_source",
+        "flow_winsize",
+        "flow_blur_sigma",
+        "flow_temporal_smoothing_sigma",
     ]
     # The post-hoc counts are stored under "posthoc_results"; lift them to the top level so they
     # reach the columns above (they were silently blank before).
@@ -470,6 +526,10 @@ def write_summary(records: list[dict], path: Path) -> None:
             "detect_blob_filter": rec.get("detection_params", {}).get("blob_filter"),
             "edge_selected_constant": rec.get("tracking_params", {}).get("edge_selected_constant"),
             "max_edge_distance": rec.get("tracking_params", {}).get("max_edge_distance"),
+            "flow_source": rec.get("flow_params", {}).get("source", "raw"),
+            "flow_winsize": rec.get("flow_params", {}).get("winsize"),
+            "flow_blur_sigma": rec.get("flow_params", {}).get("blur_sigma"),
+            "flow_temporal_smoothing_sigma": rec.get("flow_params", {}).get("temporal_smoothing_sigma"),
         }
         for rec in records
     ]
@@ -485,6 +545,8 @@ def _movie_job(job: dict) -> dict:
         Path(job["movie_path"]), Path(job["output_root"]), job["overwrite"], job["skip_existing"],
         detection_overrides=job.get("detection_overrides"),
         tracking_overrides=job.get("tracking_overrides"),
+        flow_preset=job.get("flow_preset"),
+        flow_overrides=job.get("flow_overrides"),
     )
 
 
@@ -556,6 +618,22 @@ def main() -> int:
              "candidate edges and a faster solve. Needs an explicit --output-dir." % TRACKING_PARAMS["max_edge_distance"],
     )
     parser.add_argument(
+        "--flow-preset", default=None, choices=sorted(FLOW_PRESETS),
+        help="Use an alternative optical-flow setting (default: the reference flow on the raw image). "
+             "Presets: " + "; ".join(f"{k} = {v}" for k, v in FLOW_PRESETS.items()) + ". Needs an explicit --output-dir.",
+    )
+    parser.add_argument("--flow-source", choices=("raw", "preprocessed", "none"), default=None,
+                        help="Image the flow is computed on: the raw channel (reference) or the background-subtracted "
+                             "image used for detection; 'none' = no optical flow at all (link cost from the distance "
+                             "between detections only; benchmark arm D, no flow.zarr is written). Needs an explicit "
+                             "--output-dir.")
+    parser.add_argument("--flow-winsize", type=int, default=None, help="Farneback window size in px (reference: %d)" % FLOW_PARAMS["winsize"])
+    parser.add_argument("--flow-levels", type=int, default=None, help="Farneback pyramid levels (reference: %d)" % FLOW_PARAMS["levels"])
+    parser.add_argument("--flow-pyr-scale", type=float, default=None, help="Farneback pyramid scale (reference: %s)" % FLOW_PARAMS["pyr_scale"])
+    parser.add_argument("--flow-blur", type=float, default=None, help="Gaussian blur sigma applied to each frame before the flow (reference: none)")
+    parser.add_argument("--flow-smoothing", type=float, default=None,
+                        help="Temporal smoothing weight of the current flow, 1.0 = none (reference: %s)" % FLOW_PARAMS["temporal_smoothing_sigma"])
+    parser.add_argument(
         "--summarize-only",
         action="store_true",
         help="Do not run anything; rebuild batch_summary.csv from the metadata.json files in the output folder",
@@ -567,9 +645,13 @@ def main() -> int:
     tracking_overrides = {"edge_selected_constant": args.edge_selected_constant,
                           "max_edge_distance": args.max_edge_distance}
     tracking_overrides = {k: v for k, v in tracking_overrides.items() if v is not None}
-    if (detection_overrides or tracking_overrides) and args.output_dir is None:
-        parser.error("--threshold / --blob-filter / --edge-selected-constant / --max-edge-distance change the "
-                     "pipeline output: give an explicit --output-dir (one folder per setting) so the reference "
+    flow_overrides = {"source": args.flow_source, "winsize": args.flow_winsize, "levels": args.flow_levels,
+                      "pyr_scale": args.flow_pyr_scale, "blur_sigma": args.flow_blur,
+                      "temporal_smoothing_sigma": args.flow_smoothing}
+    flow_overrides = {k: v for k, v in flow_overrides.items() if v is not None}
+    if (detection_overrides or tracking_overrides or flow_overrides or args.flow_preset) and args.output_dir is None:
+        parser.error("--threshold / --blob-filter / --edge-selected-constant / --max-edge-distance / --flow-* change "
+                     "the pipeline output: give an explicit --output-dir (one folder per setting) so the reference "
                      "results are not overwritten")
 
     cfg = load_paths(require=False)
@@ -623,6 +705,8 @@ def main() -> int:
     print(f"Reference tracking run: {REFERENCE_RUN_ID}")
     print(json.dumps(json_safe(effective_tracking_params(tracking_overrides)), indent=2)
           + (f"  (overrides: {tracking_overrides})" if tracking_overrides else ""))
+    print(f"Flow settings: {effective_flow_params(args.flow_preset, flow_overrides)}"
+          + (f"  (preset: {args.flow_preset}, overrides: {flow_overrides})" if (args.flow_preset or flow_overrides) else ""))
     det_params = effective_detection_params(detection_overrides)
     print(f"Detection threshold: {det_params['threshold']}, density filter N: {det_params['blob_filter']}"
           + (f"  (overrides: {detection_overrides})" if detection_overrides else ""))
@@ -630,7 +714,8 @@ def main() -> int:
     job_list = [
         {"id": movie_id_of(m), "movie_path": str(m), "output_root": str(output_dir),
          "overwrite": args.overwrite, "skip_existing": args.skip_existing,
-         "detection_overrides": detection_overrides, "tracking_overrides": tracking_overrides}
+         "detection_overrides": detection_overrides, "tracking_overrides": tracking_overrides,
+         "flow_preset": args.flow_preset, "flow_overrides": flow_overrides}
         for m in movies
     ]
 

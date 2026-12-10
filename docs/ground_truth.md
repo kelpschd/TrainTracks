@@ -611,6 +611,327 @@ within 12 px:
 - Next: make the pipeline able to use such a flow (source, window, blur, levels and smoothing as options, defaults
   unchanged) and re-run the 0.00013 / N = 10 setting end to end.
 
+## 4l. Flow tuning, third round, four tuning movies (2026-12-09)
+
+Movies sg100_Well1_1001, sg100_Well3_1012, sg1035_Well2_1008, sg1035_Well4_1016 (2,387 annotated consecutive pairs).
+All settings are on the background-subtracted image with no temporal smoothing. Median error in px by true step
+size (px per frame), and the share within 12 px:
+
+| Flow setting | 0 to 2 | 2 to 5 | 5 to 10 | 10 to 20 | over 20 | All | Within 12 px: 10 to 20 / over 20 / all |
+|---|---|---|---|---|---|---|---|
+| Constant velocity (reference) | 2.6 | 4.4 | 5.0 | 5.3 | 7.2 | 4.7 | |
+| Blur 2, 15 px window | 1.1 | 1.3 | 1.6 | 1.9 | 15.1 | 1.6 | 84% / 49% / 89% |
+| 9 px window | 1.2 | 1.6 | 1.8 | 2.2 | 4.6 | 1.8 | 88% / 55% / 91% |
+| Blur 2, 15 px window, 6 levels | 1.1 | 1.3 | 1.6 | 1.9 | 9.2 | 1.6 | 84% / 53% / 89% |
+| **9 px window, blur 2, 6 levels** | 1.1 | 1.4 | 1.7 | **1.8** | **2.4** | **1.6** | **89% / 70% / 92%** |
+| Blur 1, 15 px window, 6 levels | 1.1 | 1.5 | 1.7 | 2.1 | 14.5 | 1.7 | 82% / 47% / 88% |
+| Blur 2, 7 levels | 1.1 | 1.3 | 1.6 | 1.9 | 9.2 | 1.6 | 84% / 53% / 89% |
+| Blur 2, 6 levels, no contrast equalization | 1.0 | 1.4 | 1.7 | 2.3 | 18.9 | 1.7 | 77% / 43% / 86% |
+
+- The best setting is a 9 px window with blur 2 and 6 pyramid levels (all on the background-subtracted image, no
+  temporal smoothing). Its median error is 1.8 px for 10 to 20 px steps and 2.4 px for steps over 20, against 5.3 and
+  7.2 for constant velocity and 14.2 and 23.4 for no motion, with 92% of all predictions within 12 px (the current flow:
+  75%). It is stored as the pipeline preset `w9b2l6ns`.
+- The 9 px window is what makes the fastest steps work (over 20 px: 15.1 with a 15 px window, 4.6 with 9 px, 2.4 with
+  9 px plus blur and levels), and the round-2 favourite (blur 2, no smoothing, 15 px window) turned out fragile on
+  four movies (15.1 px for steps over 20). Skipping the contrast equalization is worse.
+- Caveats: the setting was picked from fourteen candidates on these same pairs, so check it on the remaining tuning
+  movies (1002, 1009, 1006, 1013) and, only at the end, on held-out movies; the pipeline uses the mean flow over a
+  detection's region, so the end-to-end benefit still has to be measured.
+
+Pipeline support: `batch_pipeline.py` takes `--flow-preset w9b2l6ns` or the individual `--flow-source`,
+`--flow-winsize`, `--flow-levels`, `--flow-pyr-scale`, `--flow-blur` and `--flow-smoothing` options (explicit
+`--output-dir` required; defaults unchanged; `TrainTracks.flow.compute_optical_flow_gray` does the computation; the
+flow settings are recorded in `metadata.json` and `batch_summary.csv`). `run_detection_setting.sh` takes
+`FLOW_PRESET=w9b2l6ns` and adds `_fw9b2l6ns` to the folder name.
+
+## 4m. The tuned flow end to end, and the cleaning rules (2026-12-09)
+
+`FLOW_PRESET=w9b2l6ns` at 0.00013 with N = 10, on sg100_Well1_1001 and sg1035_Well4_1016, with the edge constant at
+-72 and -36 (folders `results_t00013_n10_fw9b2l6ns` and `results_t00013_n10_e36_fw9b2l6ns`).
+
+| | 1001: old flow / new flow / new flow, -36 | 1016: old flow / new flow / new flow, -36 |
+|---|---|---|
+| Clean-track recall of spots | 0.30 / 0.37 / 0.31 | 0.33 / 0.28 / 0.34 |
+| Linking given detection, raw / clean (new flow) | 81% / 48% to 89% / 58% (-36: 88% / 52%) | 90% / 50% to 92% / 43% (-36: 89% / 54%) |
+| Manual tracks with at least half their spots in one clean track | 22% / 22% / 19% | 25% / 19% / 25% |
+| Moving clean tracks, share matched by manual | 36% / 43% / 60% | 3% / 2% / 22% |
+| ILP solve time | 27 / 27 / 21 s | 594 / 593 / 497 s |
+| Peak memory | 6.9 / 4.3 / 4.5 GB | 7.4 / 7.1 / 5.4 GB |
+
+- The better flow improves linking given a detection in both movies and raises clean recall and match rate in the
+  dim movie (0.30 to 0.37, 36% to 43%), but does not rescue the dense one at -72.
+- With the accurate flow, a tighter edge constant (-36) now helps in the dense movie (clean recall 0.28 to 0.34, moving
+  tracks matched 2% to 22%, faster solve) and trades recall for precision in the dim one (0.37 to 0.31 recall, 43% to
+  60% matched).
+- The turn cut is the main remaining loss. Re-applying alternative cleaning rules to the raw tracks of the new-flow run
+  (-72): dropping the turn cut raises spot recall from 0.37 to 0.53 (1001) and 0.28 to 0.62 (1016), and the share of
+  annotated tracks with at least half their spots in one track from 0.22 to 0.34 and 0.19 to 0.31, but multiplies the
+  number of kept tracks by 3.7 and 5.7 and lowers the matched share of moving tracks (43% to 22%; 2% to 1%).
+- The flow gives a better filter than the turn angle in the dense movie. Separating raw tracks (at least 5 frames) that
+  match annotated spots from those that do not, AUC in 1016: mean flow residual 0.78 (0.92 among tracks passing the
+  moving rule) against turn 0.68 (0.76); in 1001 the turn is as good or better (0.84 against 0.79; 0.87 against
+  0.86). Only 9 of 2,802 raw tracks in 1016 match annotated particles, so that estimate is noisy. A flow-residual
+  criterion, alone or with the turn, is the natural replacement for the turn cut.
+
+## 4n. The new setting across all eight tuning movies (2026-12-09)
+
+New: LoG 0.00013, density filter N = 10, flow preset `w9b2l6ns` (background-subtracted image, 9 px window, blur 2, 6 levels,
+no temporal smoothing), ILP edge constant -36 (folder `results_t00013_n10_e36_fw9b2l6ns`). Current: 0.00017, N = 5, the
+reference flow, -72 (`results/`). Pooled over sg100 1001, 1002, 1009, 1012 and sg1035 1006, 1008, 1013, 1016 (spot-weighted;
+intervals from a bootstrap over movies, paired differences). Run serially, the eight new runs took 32 minutes in total
+(longest 10 minutes, ILP solve up to 8 minutes), with peak memory 4.5 to 9.6 GB per movie.
+
+| | Current | New | Difference (95% interval) |
+|---|---|---|---|
+| Annotated spots with a detection | 0.34 | 0.67 | +0.33 (+0.29 to +0.37) |
+| Annotated spots in a raw ILP track | 0.30 | 0.60 | |
+| **Annotated spots in a clean track** | **0.19** | **0.34** | **+0.15 (+0.12 to +0.17)** |
+| Annotated tracks with at least half their spots in one clean track | 0.11 | 0.26 | +0.14 (+0.12 to +0.20) |
+| Linking given detection, raw | 95% | 91% | -0.04 (-0.06 to -0.02) |
+| Linking given detection, clean | 66% | 58% | -0.09 (-0.14 to -0.02) |
+| Moving clean tracks: total / matched by manual | 139 / 63 (45%) | 210 / 105 (50%) | |
+
+- Clean-track recall improves in every movie (the smallest gain is +0.05, in 1016; the largest +0.19 in 1001), in both
+  conditions (median 0.17 to 0.33 in sg100, 0.27 to 0.36 in sg1035), and the number of matched moving tracks goes up 67%
+  with the share of matched moving tracks about unchanged.
+- Raw linking given a detection is a few points lower (more distractors), and cleaning removes about 26 points of the
+  spots that reach raw tracks, so cleaning is now the largest loss, followed by detection.
+- Cleaning rules compared offline on the new raw tracks (pooled, 8 movies): the current rule (span at least 5, turn
+  below 1.4) keeps 1,336 tracks with spot recall 0.34 and 105 of 210 moving tracks matched; dropping the turn cut gives
+  recall 0.45 but 316 moving tracks of which 121 are matched (38%); a mean flow residual under 4 px instead of the turn
+  cut gives recall 0.40 with 195 moving tracks, 105 matched (54%) but 2.3 times as many kept tracks overall;
+  residual under 2 px gives recall 0.24; straightness of at least 0.7 gives 0.26. No rule is clearly better; a
+  residual-based rule is a modest option, not a fix.
+
+## 4o. Arms B and C reproduced, and a first side-by-side on the eight tuning movies (2026-12-10)
+
+`scripts/old_kalman_pipeline.py run` on the eight annotated tuning movies (default output folder `armB_kalman_unpruned`):
+all 74 validated tracks (arm C) are in the regenerated output (arm B) with the same ids, and all 1,082 spots are
+identical (largest position difference 3e-13 px). The unpruned output has 2,106 tracks, so the old manual pruning kept
+3.5% of them. A `shapely` RuntimeWarning from the self-intersection filter (zero-length segments are treated as not
+crossing) occurs in the notebook's logic as well; that filter removed only 1 of 349 tracks in the first movie.
+
+Scored against the manual GT, pooled over the eight tuning movies (spot recall: annotated spots with a track node within
+10 px in the same frame; intervals from a bootstrap over movies; "moving" per `TrainTracks.moving`; "matched": at least
+half of a track's nodes within 10 px of an annotated spot):
+
+| Arm | Tracks | Spot recall | Annotated tracks with at least half their spots in one track | Moving tracks: total / matched (share) |
+|---|---|---|---|---|
+| B, Kalman, no pruning (per-movie thresholds 0.00013 to 0.00019, N = 5) | 2,106 | 0.31 (0.25 to 0.35) | 0.19 | 1,335 / 94 (7%) |
+| C, Kalman, manually pruned | 74 | 0.14 (0.10 to 0.18) | 0.11 | 63 / 44 (70%) |
+| ILP, current setting (fixed 0.00017, N = 5, old flow, -72) | 585 | 0.19 (0.14 to 0.25) | 0.12 | 139 / 63 (45%) |
+| ILP, new setting (0.00013, N = 10, tuned flow, -36) | 1,336 | 0.34 (0.30 to 0.38) | 0.26 | 210 / 105 (50%) |
+
+- The new ILP setting recovers as many annotated spots as unpruned Kalman (0.34 against 0.31) and more annotated tracks
+  (0.26 against 0.19), with about six times fewer moving tracks to sift (210 against 1,335) and more of the matched ones
+  (105 against 94). Against the pruned Kalman result it finds 2.4 times as many matched moving tracks (105 against 44) at
+  50% rather than 70% match share, without the manual pruning.
+- The old ILP setting was worse than Kalman on recall (0.19 against 0.31), so the setting changes, not the ILP itself,
+  made the difference.
+- In terms of annotated tracks (265 in the eight movies): the 105 matched moving tracks of the new ILP setting touch
+  91 distinct annotated tracks (34%, at least 3 spots each, about 1.2 matched pieces per annotated track) and cover at
+  least half the spots of 63 of them (24%). The same figures for unpruned Kalman are 87 (33%) and 44 (17%), for
+  pruned Kalman 43 (16%) and 26 (10%), and for the current ILP setting 56 (21%) and 32 (12%). So a "matched" track
+  is nearly always a distinct annotated track, not a fragment of one already counted.
+- Caveats: arm B used a hand-picked threshold per movie while the ILP uses one fixed threshold, so the arms do not share
+  detections; the ILP's new setting was tuned on these same movies and annotations (held-out movies are untouched); arm D
+  (ILP without flow) is still missing, so the gain cannot yet be split between the ILP and the flow; the match share only
+  counts particles that were annotated (moving, longer-range).
+
+## 4p. Arm D (ILP without flow) against arm E (ILP with the tuned flow), eight tuning movies (2026-12-10)
+
+Same detections (0.00013, N = 10), same ILP and same cleaning; only the flow differs (D: no flow, link cost from the
+distance between detections; E: preset `w9b2l6ns`). D was run at three edge constants; E only at -36 so far on all eight
+movies (E at -72 exists for two movies). Pooled, spot-weighted; intervals from a bootstrap over movies.
+
+| Arm | Clean-track recall of spots | Annotated tracks with at least half their spots in one clean track | Linking given detection, raw / clean | Moving clean tracks: total / matched (share) | ILP solve time, sum over movies |
+|---|---|---|---|---|---|
+| D, no flow, -72 | 0.29 (0.26 to 0.33) | 0.22 | 85% / 46% | 600 / 94 (16%) | 1,519 s |
+| D, no flow, -48 | 0.23 (0.19 to 0.28) | 0.18 | 78% / 38% | 212 / 61 (29%) | 1,314 s |
+| D, no flow, -36 | 0.16 (0.14 to 0.19) | 0.12 | 69% / 26% | 67 / 26 (39%) | 1,215 s |
+| **E, tuned flow, -36** | **0.34 (0.30 to 0.38)** | **0.28** | **91% / 58%** | **210 / 105 (50%)** | 1,196 s |
+
+- D's best setting is -72. Tightening the constant raises its match share but costs recall quickly, because without
+  flow the cost measures how far a particle moved and rejects fast steps.
+- E at -36 beats D at its best (-72): clean recall +0.05 (95% interval +0.03 to +0.07), better linking, and 105 matched
+  moving tracks (against 94) among only 210 moving tracks (against 600), so about three times fewer unmatched moving tracks
+  for the same number of matches. It is also faster to solve. E beats D at -36 by +0.18 (+0.14 to +0.21).
+- Per movie, E at -36 has higher clean recall than D at -72 in seven of the eight movies (differences from +0.02 to
+  +0.08) and equal recall in sg100_Well3_1009 (0.24). The match share of moving tracks is higher with flow in the
+  dense sg1035 movies by a wide margin (1006: 3% to 22%; 1016: 4% to 22%; 1013: 11% to 41%).
+- Fairness: D was tried at three constants and E at one; E at -72 and -48 on all eight movies would complete the grid.
+
+## 4q. The complete grid: D and E at the same three edge constants (2026-12-10)
+
+E (tuned flow) was run at -72 and -48 on all eight tuning movies as well, so both arms now have the same grid. Same
+detections, ILP and cleaning; pooled and bootstrapped as in 4p.
+
+| Edge constant | Arm | Clean-track recall of spots | Annotated tracks with at least half their spots in one clean track | Linking given detection, raw / clean | Moving clean tracks: total / matched (share) |
+|---|---|---|---|---|---|
+| -72 | D, no flow | 0.29 (0.26 to 0.33) | 0.22 | 85% / 46% | 600 / 94 (16%) |
+| -72 | **E, flow** | **0.40 (0.35 to 0.45)** | **0.32** | **92% / 64%** | 722 / **140** (19%) |
+| -48 | D, no flow | 0.23 (0.19 to 0.28) | 0.18 | 78% / 38% | 212 / 61 (29%) |
+| -48 | **E, flow** | **0.37 (0.33 to 0.42)** | **0.30** | **91% / 61%** | 355 / **123** (35%) |
+| -36 | D, no flow | 0.16 (0.14 to 0.19) | 0.12 | 69% / 26% | 67 / 26 (39%) |
+| -36 | **E, flow** | **0.34 (0.30 to 0.38)** | **0.28** | **91% / 58%** | 210 / **105** (50%) |
+
+- At every constant the flow gives more: clean-track recall is higher by +0.11 at -72 (95% interval +0.08 to +0.14), +0.14
+  at -48 (+0.11 to +0.18) and +0.18 at -36 (+0.15 to +0.21), and the gap widens as the constant tightens, because
+  distance alone cannot tell a fast true link from a distractor. Best against best (-72), the flow adds 11 points of
+  recall and 46 matched moving tracks (140 against 94).
+- E is higher than D in seven of eight movies at -72 (the exception is sg1035_Well4_1016, 0.28 against 0.29).
+- The edge constant is a dial between recall and precision for both arms. For E: -72 gives the most recall (0.40) and 140
+  matched moving tracks among 722, -36 gives the cleanest set (50% matched, 210 moving tracks, 0.34 recall), -48 sits between.
+  Choose the operating point, on tuning movies only, by a rule written down in advance (for example the most matched
+  moving tracks subject to a minimum match share), then freeze it; the paper can show all three points as a curve.
+
+## 4r. Arm F: Kalman linking on the ILP's detections (2026-12-10)
+
+`old_kalman_pipeline.py link-from-blobs` on the eight tuning movies, detections identical to the ILP arms (0.00013, N = 10,
+`blobs.csv` of the E run), cleaned with the pipeline's rule (span at least 5, turn below 1.4 rad). Pooled:
+
+| Arm | Tracks | Spot recall | Annotated tracks with at least half their spots in one track | Moving tracks: total / matched (share) |
+|---|---|---|---|---|
+| B, Kalman, own detections, notebook filters | 2,106 | 0.31 | 0.19 | 1,335 / 94 (7%) |
+| **F, Kalman, same detections, pipeline cleaning** | **16,460** | **0.54 (0.50 to 0.58)** | 0.29 | **7,759 / 130 (2%)** |
+| D, ILP without flow, -72 | 2,371 | 0.29 | 0.20 | 600 / 94 (16%) |
+| E, ILP with flow, -72 | 2,406 | 0.40 | 0.31 | 722 / 140 (19%) |
+| E, ILP with flow, -48 | 2,012 | 0.37 | 0.29 | 355 / 123 (35%) |
+| E, ILP with flow, -36 | 1,336 | 0.34 | 0.26 | 210 / 105 (50%) |
+
+- The greedy Kalman linker assigns almost every detection to some track, so on dense detections it produces about eight times
+  as many tracks as the ILP (16,460 against 2,012 to 2,406) and the pipeline's cleaning rule removes few of them. Its spot
+  recall is the highest (0.54) because nearly every detection ends up in a track, but spot recall rewards clutter.
+- Measured by annotated tracks recovered, F is level with the ILP with flow (0.29 against 0.26 to 0.31) and has a similar
+  number of matched moving tracks (130 against 105 to 140), but among 7,759 moving tracks, 60 moving tracks per match
+  against 5 (E at -72) or 2 (E at -36).
+- Caveat: the cleaning rule was designed for the ILP's output, not the Kalman's. The notebook's own filters (net
+  displacement above 10 px, at most 10 self-intersections; `--cleaning old`) are the fairer test of Kalman at its best.
+
+With the notebook's own filters on the same detections (arm F-old, folder `armF_kalman_same_detections_oldfilters`):
+10,396 tracks, spot recall 0.52 (0.48 to 0.56), annotated tracks with at least half their spots in one track 0.29, moving
+tracks 7,680 of which 116 are matched (2%), about 66 moving tracks per match. So the Kalman linker's problem is not the
+cleaning rule: on dense detections it produces five or more times as many tracks as the ILP whichever filters are used,
+while on the sparser detections of arm B (hand-picked thresholds, N = 5) it gave 14 moving tracks per match. The ILP with
+flow gives 5 (at -72) or 2 (at -36), and improves rather than degrades with the denser detections.
+
+## 4s. traccuracy, all arms, eight tuning movies (2026-12-10)
+
+`scripts/benchmark_traccuracy.py --split tuning`; points matched one-to-one within 10 px in the same frame; spots and links
+pooled over the eight movies (4,225 annotated spots); intervals from a bootstrap over movies (wide, 8 movies, two of which
+hold 40% of the spots). "Moving" keeps only predicted tracks satisfying the moving rule, the class the annotation covers.
+Precision is a lower bound everywhere, because unannotated moving particles count as false positives.
+
+| Arm (moving view, 10 px) | Pred. tracks | Spot recall | Spot precision | Link recall | Link precision | Link F1 |
+|---|---|---|---|---|---|---|
+| B Kalman, own detections | 1,335 | 0.28 | 0.09 | 0.20 | 0.06 | 0.10 |
+| C Kalman, manually pruned | 63 | 0.14 | 0.61 | 0.11 | 0.48 | 0.18 |
+| D ILP, no flow, -72 | 600 | 0.24 | 0.19 | 0.21 | 0.17 | 0.19 |
+| E ILP + flow, -72 | 722 | 0.37 | 0.24 | 0.32 | 0.21 | 0.26 |
+| E ILP + flow, -48 | 355 | 0.34 | 0.38 | 0.30 | 0.35 | 0.33 |
+| E ILP + flow, -36 | 210 | 0.30 | 0.52 | 0.28 | 0.49 | 0.36 |
+| F Kalman, same detections | 7,759 | 0.49 | 0.02 | 0.32 | 0.014 | 0.03 |
+| F-old Kalman, notebook filters | 7,680 | 0.49 | 0.02 | 0.32 | 0.014 | 0.03 |
+
+What it shows:
+
+- Flow ablation: at the same edge constant, flow raises link recall from 0.21 to 0.32 and link precision from 0.17 to 0.21
+  (moving view). The pooled intervals overlap a little (recall 0.18 to 0.26 against 0.27 to 0.38); a paired bootstrap over
+  movies is still to be added.
+- E at -36 against the manually pruned result C: link recall 0.28 against 0.11 at the same or higher precision (0.49
+  against 0.48), so the automated pipeline replaces the manual pruning without losing precision.
+- Kalman on the ILP's detections (F, F-old) reaches link recall 0.32, equal to E at -72, with precision of 1.4%: about 7,700
+  moving tracks, almost all unmatched. Its higher spot recall (0.49) is partly chance matches among so many tracks, so
+  compare link recall and precision, not spot recall.
+- Link F1 is still rising at -36 (0.26, 0.33, 0.36 for -72, -48, -36), so the sweep does not bracket the optimum; run
+  -30 and -24 before freezing the edge constant.
+- Per movie the picture is the same but noisy: 1006 (9 annotated tracks) and 1016 (16) are small, and 1016 shows no
+  benefit from flow (D and E near equal).
+- Matching at 15 px changes the values by 0.01 to 0.02 and not the ordering.
+
+## 4t. Edge-constant sweep, -30 and -24, and the rule for choosing the operating point (written 2026-12-10, before the runs)
+
+Link F1 was still rising at -36 (section 4s), so E and D are run at -30 and -24 as well (tuning movies only). The rule for
+the frozen edge constant is fixed here, before the new results are looked at:
+
+1. Use arm E, moving view, 10 px match, pooled over the eight tuning movies (`traccuracy_pooled.csv`).
+2. Among the edge constants run, keep those with link precision of at least 0.35.
+3. Of those, choose the one with the highest link recall. If two are within 0.01 in link recall, take the one with fewer
+   moving tracks (cleaner output).
+4. If no constant reaches precision 0.35, or the best one sits at the end of the grid, say so and extend the grid; do not
+   relax the threshold.
+
+Link F1 is reported alongside but is not the criterion: precision is a lower bound here (unannotated movers count as false
+positives), so F1 leans towards precision. The same constants are run without flow (arm D) so the flow ablation can be shown
+across the whole curve. The held-out movies are not scored until the chosen setting is written to the frozen-settings file.
+
+### Result (2026-12-10, eight tuning movies, moving view, 10 px)
+
+| Edge constant | E link recall | E link precision | E link F1 | E moving tracks | D link recall | D link precision |
+|---|---|---|---|---|---|---|
+| -72 | 0.32 | 0.21 | 0.26 | 722 | 0.21 | 0.17 |
+| -48 | 0.30 | 0.35 | 0.33 | 355 | 0.15 | 0.31 |
+| -36 | 0.28 | 0.49 | 0.36 | 210 | 0.07 | 0.39 |
+| -30 | 0.27 | 0.55 | 0.36 | 176 | 0.04 | 0.45 |
+| -24 | 0.26 | 0.59 | 0.36 | 160 | 0.02 | 0.48 |
+
+Applying the rule: the constants with link precision of at least 0.35 are -48 (0.354), -36, -30 and -24; the highest link
+recall among them is -48 (0.304), which is not the end of the grid. **Chosen: -48.** It clears the precision threshold
+narrowly (pooled interval 0.25 to 0.42), so the choice is sensitive to the threshold: a threshold of 0.40 would pick -36 and
+0.50 would pick -30. Link F1 is flat from -36 to -24 (0.36), so the sweep is now bracketed: past -36, recall falls about
+0.01 per step while precision keeps rising.
+
+Flow ablation across the whole range: D loses its links as the constant tightens (recall 0.15 at -48 and 0.02 at -24) while
+E keeps 0.26 even at -24. At comparable precision (about 0.3) E has about twice D's link recall; at precision about 0.4,
+E (between -48 and -36) has about 0.29 against 0.07 for D at -36. Against the manually pruned result C (link recall 0.11,
+precision 0.48), E at -36 has 0.28 at 0.49, and E at -24 has 0.26 at 0.59: more than twice the recall with equal or better
+precision.
+
+## 4u. Cleaning cutoffs, swept on the stored raw tracks (2026-12-10, eight tuning movies, E with flow)
+
+Each raw `tracks.geff` was scored per track (annotated links it contains, by the 10 px matcher) and the cleaning rules were
+re-applied offline from `flow_scores.csv` (scratch code, not in the repo): minimum span 1 to 8 and turn-incoherence cutoff
+none, 1.0, 1.2, 1.4, 1.7, 2.0, 2.5. Numbers are link recall / link precision in the moving view; they agree with the
+traccuracy table to about 0.01.
+
+| Edge constant | Raw tracks, all view (ceiling) | Raw, moving view, no cleaning | Current rules (span 5, turn 1.4) | Best F1 setting |
+|---|---|---|---|---|
+| -72 | 0.50 / 0.017 | 0.41 / 0.06 | 0.33 / 0.22 | span 8, turn 1.4 (F1 0.275 against 0.264) |
+| -48 | 0.50 / 0.021 | 0.38 / 0.19 | 0.31 / 0.36 | span 1 to 6, turn 1.4 (0.338 against 0.336) |
+| -36 | 0.50 / 0.026 | 0.35 / 0.37 | 0.29 / 0.51 | span 5, turn 1.4 (0.366) |
+
+- The turn cutoff 1.4 is the F1 optimum at all three edge constants; 1.2 and 1.7 are worse on both sides. No change is needed.
+- Minimum span matters little in the moving view (span 5 costs 0.005 link recall); the moving rule already removes short
+  fragments. Leave at 5.
+- The turn cutoff and the edge constant are two dials on the same precision-recall curve: at -36 the cleaned output (0.29 /
+  0.51) and the uncleaned moving output (0.35 / 0.37) have equal F1.
+- The ceiling is the finding: the raw ILP tracks contain the correct link for only about half of the annotated links, at every
+  edge constant, which is about the share expected when both ends of a link must be detected (spot recall squared). Linking
+  and cleaning lose a further 0.1 to 0.2; the detector is what limits link recall.
+
+## 4t-b. Next: detection threshold
+
+The detection grid (section 4g) gives mean spot recall of 0.68 at threshold 0.00013 (848 detections per frame) with N = 10,
+and 0.89 at 0.0001 (2,824 per frame; about 0.19 of that recall is expected by chance at 10 px). Planned: run E on the tuning
+movies at 0.0001 with N = 10, first on 1001 and 1016, then all eight, then repeat the edge-constant sweep, then freeze.
+
+**Update 2026-12-10 (evening).** 0.0001 with N = 10 was run end to end with E, edge constant -48 (`results_t0001_n10_e48_fw9b2l6ns`).
+sg1035_Well4_1016 (the densest tuning movie) did not finish: it was still in the ILP after about 52 minutes and was
+stopped (candidate graph presumably millions of edges; at 0.00013 it had 232,620 edges and a 594 s solve). sg100_Well1_1001
+finished in 17 minutes (candidate graph 44,725 nodes and 302,672 edges; 14,846 detections at 0.00013).
+
+| 1001, E, edge -48, moving view, 10 px | Link recall | Link precision | Link F1 | Moving tracks |
+|---|---|---|---|---|
+| 0.00013, N = 10 | 0.28 | 0.45 | 0.34 | 77 |
+| 0.0001, N = 10 | 0.37 | 0.21 | 0.27 | 250 |
+
+The two are not at the same operating point (more detections make -48 looser), so the next check is 0.0001 at -30 and -24
+on 1001. Decision rule, written before the runs: adopt 0.0001 only if some edge constant gives link precision of at least
+0.44 with link recall at least 0.05 higher than 0.00013 at -48 (0.28). Otherwise stay at 0.00013 and report detection as the
+limit on link recall. A pass is provisional (one movie) and would justify building flow-gated candidate edges (only
+candidate links near the flow-predicted position) before running the other movies; a fail means no code change.
+
 ## 5. How the GT will be used
 
 **Benchmark plan (agreed 2026-12-09), to start once the 16 manual movies are done.** Five arms, A to E (note that D
@@ -623,6 +944,17 @@ and E are swapped relative to earlier notes, to follow the observer's order):
 | C | B followed by manual pruning of bad tracks (effort baseline; optional on a subset) |
 | D | ILP linking without optical flow |
 | E | ILP linking with optical flow (the method) |
+
+Where each arm lives (experiment folder `$DS`; letters in the folder names so the arms cannot be confused):
+
+| Arm | Location | Notes |
+|---|---|---|
+| A, manual | `20261207_FullManualGT/<movie>.csv` | name kept because the scripts default to it |
+| B, Kalman unpruned | `armB_kalman_unpruned/<movie>_kalman_tracks.csv` | output of `scripts/old_kalman_pipeline.py run` (default folder) |
+| C, Kalman pruned | `ground_truth/<movie>_valid_tracks.csv` in the repo (originals in `tracking_results_old/`) | the old validated tracks; not regenerated |
+| D, ILP without flow | `armD_ilp_noflow/` | not built yet |
+| E, ILP with flow | `results_t00013_n10_e36_fw9b2l6ns/<movie>/tracks_clean.geff` (provisional) | the frozen setting is decided after the rules are reviewed |
+| F, Kalman on the ILP's detections | `armF_kalman_same_detections/<movie>_kalman_tracks.csv` | `old_kalman_pipeline.py link-from-blobs --blobs-from <ILP results folder>`; the notebook's Kalman linker on the detections the ILP arms use, cleaned with the pipeline's rule (`--cleaning old` gives the notebook's own filters, folder suffix `_oldfilters`) |
 
 Arms B and C come from the old pipeline (`Kalman_tracker_20250716.ipynb`), now scripted as
 `scripts/old_kalman_pipeline.py`. Its per-movie parameters are in `ground_truth/old_pipeline_params.csv`, read from

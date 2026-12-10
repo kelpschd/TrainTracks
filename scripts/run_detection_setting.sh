@@ -14,6 +14,10 @@
 # Optional ILP settings (environment variables; they are added to the folder and log names):
 #     EDGE_CONST=-36   -> --edge-selected-constant -36   (results folder gets _e36)
 #     MAX_EDGE=20      -> --max-edge-distance 20         (results folder gets _d20)
+# Optional optical-flow preset (see FLOW_PRESETS in batch_pipeline.py):
+#     FLOW_PRESET=w9b2l6ns -> --flow-preset w9b2l6ns     (results folder gets _fw9b2l6ns)
+# Optional "no flow" ILP (benchmark arm D; link cost from distance only, no flow is computed):
+#     FLOW_SOURCE=none -> --flow-source none            (results folder gets _fnone)
 # caffeinate keeps the Mac awake for the length of the run. Extra options can be passed through BATCH_EXTRA, for
 # example:  BATCH_EXTRA="--jobs 3" scripts/run_detection_setting.sh 0.00013 10 <movies...>
 #           EDGE_CONST=-36 MAX_EDGE=20 scripts/run_detection_setting.sh 0.00013 10 sg1035_Well4_1016
@@ -39,6 +43,14 @@ if [ -n "${MAX_EDGE:-}" ]; then
     tracking_args+=(--max-edge-distance "$MAX_EDGE")
     suffix="${suffix}_d${MAX_EDGE}"
 fi
+if [ -n "${FLOW_PRESET:-}" ]; then
+    tracking_args+=(--flow-preset "$FLOW_PRESET")
+    suffix="${suffix}_f${FLOW_PRESET}"
+fi
+if [ -n "${FLOW_SOURCE:-}" ]; then
+    tracking_args+=(--flow-source "$FLOW_SOURCE")
+    suffix="${suffix}_f${FLOW_SOURCE}"
+fi
 tag="t${digits}_n${n}${suffix}"
 out="$DS/results_${tag}"
 logdir="$DS/benchmark_logs"
@@ -50,7 +62,7 @@ for m in "$@"; do
     movie_args+=(--movie "$m")
 done
 
-echo "Setting : threshold=$thr, blob_filter=$n${EDGE_CONST:+, edge_selected_constant=$EDGE_CONST}${MAX_EDGE:+, max_edge_distance=$MAX_EDGE}"
+echo "Setting : threshold=$thr, blob_filter=$n${EDGE_CONST:+, edge_selected_constant=$EDGE_CONST}${MAX_EDGE:+, max_edge_distance=$MAX_EDGE}${FLOW_PRESET:+, flow_preset=$FLOW_PRESET}${FLOW_SOURCE:+, flow_source=$FLOW_SOURCE}"
 echo "Results : $out"
 echo "Log     : $log"
 # shellcheck disable=SC2086

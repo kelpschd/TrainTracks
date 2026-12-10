@@ -14,7 +14,7 @@ P = 1000 I, Q = 0.1 I, constant-velocity model, greedy nearest-prediction assign
 filter estimate). It needs the notebook's libraries: nd2 (or zarr), scikit-image, scipy, dask, filterpy, trackpy,
 shapely.
 
-Two subcommands:
+Three subcommands (the third, ``link-from-blobs``, links the detections of another run, for benchmark arm F):
 
   extract-params   Read the parameters each movie was run with from the old validated-track CSVs
                    (<old-root>/<movie>_valid_tracks.csv) and write ground_truth/old_pipeline_params.csv.
@@ -23,11 +23,12 @@ Two subcommands:
 
 Usage:
     python scripts/old_kalman_pipeline.py extract-params --old-root <experiment>/tracking_results_old
-    python scripts/old_kalman_pipeline.py run                                  # all 32 movies
+    python scripts/old_kalman_pipeline.py run                                  # the 16 tuning-well movies
     python scripts/old_kalman_pipeline.py run sg100_Well1_1001 --save-prefilter
+    python scripts/old_kalman_pipeline.py link-from-blobs --blobs-from "$DS/results_t00013_n10_e36_fw9b2l6ns" <movies...>
     python scripts/old_kalman_pipeline.py run --source zarr --skip-existing
 
-Outputs (default folder <raw-root>/../kalman_old_pipeline/):
+Outputs (default folder <raw-root>/../armB_kalman_unpruned/):
     <movie>_kalman_tracks.csv         unpruned tracks after both filters (columns as in the old files)
     <movie>_kalman_prefilter.csv      raw Kalman output before the displacement and crossing filters (--save-prefilter)
     reproduction_summary.csv          one row per movie: counts at each stage and the match to the old validated tracks
@@ -37,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import time
 from pathlib import Path
 
@@ -46,6 +48,12 @@ import pandas as pd
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_PARAMS_CSV = REPO / "ground_truth" / "old_pipeline_params.csv"
 ZARR_ARRAY_KEY = "s0"
+TUNING_WELLS = {1, 2, 3, 4}   # held-out wells are 5 to 8 (docs/ground_truth.md)
+
+
+def _is_tuning(movie: str) -> bool:
+    m = re.search(r"Well(\d+)", movie)
+    return bool(m) and int(m.group(1)) in TUNING_WELLS
 
 # Parameter columns exactly as they appear in the old *_valid_tracks.csv files.
 PARAM_COLS = [
@@ -266,6 +274,34 @@ def run_old_pipeline(img_array, p: dict) -> dict[str, pd.DataFrame]:
             "final": final}
 
 
+def run_from_blobs(blobs: pd.DataFrame, p: dict, cleaning: str) -> dict:
+    """Kalman linking on a ready-made detection list (columns frame, x, y), then one of two track-cleaning rules.
+
+    ``cleaning="old"`` applies the notebook's filters (net displacement, self-intersections); ``cleaning="pipeline"``
+    applies the TrainTracks rule (span of at least 5 frames, turn incoherence below 1.4 rad), so that only the linker
+    differs from the ILP arms.
+    """
+    kalman = kalman_track_blobs(blobs, max_distance=float(p["kalman_max_distance"]),
+                                max_missed=int(p["kalman_max_missed"]))
+    if cleaning == "old":
+        disp = filter_tracks_by_net_displacement(
+            kalman, displacement_threshold=float(p["displacement_displacement_threshold"]),
+            min_frames=int(p["displacement_min_frames"]),
+        )
+        final = filter_tracks_by_intersection_count(disp, max_crossings=int(p["self_intersections_max_crossings"]))
+    elif cleaning == "pipeline":
+        from TrainTracks.scoring import score_all, select_clean_tracks
+
+        track_df = kalman[["particle", "frame", "y", "x"]].copy()
+        track_df["frame"] = track_df["frame"].astype(int)
+        feats = score_all(track_df, lambda t, y, x: (0.0, 0.0))   # the cleaning rule does not use the flow features
+        kept, _flagged, _short = select_clean_tracks(track_df, feats)
+        final = kept[["frame", "x", "y", "particle"]].reset_index(drop=True)
+    else:
+        raise ValueError(f"Unknown cleaning {cleaning!r} (use 'pipeline' or 'old')")
+    return {"n_blobs": len(blobs), "kalman": kalman, "final": final}
+
+
 # --------------------------------------------------------------------------------------------------
 # Reproduction check (pure pandas)
 # --------------------------------------------------------------------------------------------------
@@ -325,6 +361,13 @@ def _cmd_run(args) -> None:
     unknown = [m for m in movies if m not in set(params["movie"])]
     if unknown:
         raise SystemExit(f"Not in {args.params.name}: {unknown}")
+    held_out = [m for m in movies if not _is_tuning(m)]
+    if held_out and not args.include_held_out:
+        print(f"Skipping {len(held_out)} held-out movie(s) (wells 5 to 8); use --include-held-out only after the "
+              f"rules are frozen: {held_out}")
+        movies = [m for m in movies if m not in held_out]
+    if not movies:
+        raise SystemExit("No movies to run.")
 
     raw_root = args.raw_root
     if raw_root is None:
@@ -335,7 +378,7 @@ def _cmd_run(args) -> None:
     if raw_root is None:
         raise SystemExit("Pass --raw-root or set up TrainTracks.toml")
     raw_root = Path(raw_root).expanduser().resolve()
-    out_dir = (args.out_dir or raw_root.parent / "kalman_old_pipeline").expanduser().resolve()
+    out_dir = (args.out_dir or raw_root.parent / "armB_kalman_unpruned").expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     old_root = args.old_root or (raw_root.parent / "tracking_results_old")
     summary_path = out_dir / "reproduction_summary.csv"
@@ -373,6 +416,51 @@ def _cmd_run(args) -> None:
     print(f"\nSummary: {summary_path}")
 
 
+def _cmd_link_from_blobs(args) -> None:
+    """Benchmark arm F: the Kalman linker on the detections another run already produced (its blobs.csv)."""
+    params = pd.read_csv(args.params)
+    movies = args.movies or params["movie"].tolist()
+    unknown = [m for m in movies if m not in set(params["movie"])]
+    if unknown:
+        raise SystemExit(f"Not in {args.params.name}: {unknown}")
+    held_out = [m for m in movies if not _is_tuning(m)]
+    if held_out and not args.include_held_out:
+        print(f"Skipping {len(held_out)} held-out movie(s) (wells 5 to 8); use --include-held-out only after the "
+              f"rules are frozen: {held_out}")
+        movies = [m for m in movies if m not in held_out]
+    if not movies:
+        raise SystemExit("No movies to run.")
+    blobs_root = Path(args.blobs_from).expanduser().resolve()
+    suffix = "" if args.cleaning == "pipeline" else "_oldfilters"
+    out_dir = (args.out_dir or blobs_root.parent / f"armF_kalman_same_detections{suffix}").expanduser().resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    summary_path = out_dir / "link_summary.csv"
+    summary = pd.read_csv(summary_path) if summary_path.exists() else pd.DataFrame()
+    for movie in movies:
+        out_csv = out_dir / f"{movie}_kalman_tracks.csv"
+        if args.skip_existing and out_csv.exists():
+            print(f"{movie}: exists, skipped")
+            continue
+        blobs_csv = blobs_root / movie / "blobs.csv"
+        if not blobs_csv.exists():
+            raise SystemExit(f"No detections for {movie}: {blobs_csv}")
+        b = pd.read_csv(blobs_csv)
+        blobs = pd.DataFrame({"frame": b["t"].astype(int), "x": b["x"].astype(float), "y": b["y"].astype(float)})
+        p = params.set_index("movie").loc[movie].to_dict()
+        t0 = time.time()
+        res = run_from_blobs(blobs, p, args.cleaning)
+        final = res["final"]
+        final.to_csv(out_csv, index=False)
+        row = dict(movie=movie, seconds=round(time.time() - t0, 1), detections=res["n_blobs"], cleaning=args.cleaning,
+                   blobs_from=str(blobs_root), n_tracks_kalman=int(res["kalman"]["particle"].nunique()),
+                   n_tracks_final=int(final["particle"].nunique()), n_spots_final=int(len(final)))
+        summary = pd.concat([summary[summary.get("movie", pd.Series(dtype=str)) != movie], pd.DataFrame([row])],
+                            ignore_index=True)
+        summary.to_csv(summary_path, index=False)
+        print(json.dumps(row, default=float))
+    print(f"\nSummary: {summary_path}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -392,7 +480,25 @@ def main() -> None:
                    help="Read the movie from the original .nd2 (as the notebook did) or the zarr conversion")
     r.add_argument("--save-prefilter", action="store_true", help="Also save the Kalman output before the track filters")
     r.add_argument("--skip-existing", action="store_true")
+    r.add_argument("--include-held-out", action="store_true",
+                   help="Also run movies in held-out wells (5 to 8). Do not use until the rules are frozen.")
     r.set_defaults(func=_cmd_run)
+
+    f = sub.add_parser("link-from-blobs",
+                       help="Kalman linking on the detections of another run (benchmark arm F: same detections as the ILP)")
+    f.add_argument("movies", nargs="*", help="Movie ids (default: every movie in the parameter table; held-out skipped)")
+    f.add_argument("--blobs-from", type=Path, required=True,
+                   help="Results folder whose <movie>/blobs.csv are the detections to link (for example "
+                        "$DS/results_t00013_n10_e36_fw9b2l6ns)")
+    f.add_argument("--cleaning", choices=("pipeline", "old"), default="pipeline",
+                   help="'pipeline' = TrainTracks cleaning (span >= 5, turn < 1.4 rad; default); "
+                        "'old' = the notebook's net displacement and self-intersection filters")
+    f.add_argument("--params", type=Path, default=DEFAULT_PARAMS_CSV)
+    f.add_argument("--out-dir", type=Path, help="default: <blobs-from>/../armF_kalman_same_detections[_oldfilters]")
+    f.add_argument("--skip-existing", action="store_true")
+    f.add_argument("--include-held-out", action="store_true",
+                   help="Also run movies in held-out wells (5 to 8). Do not use until the rules are frozen.")
+    f.set_defaults(func=_cmd_link_from_blobs)
 
     args = ap.parse_args()
     args.func(args)
