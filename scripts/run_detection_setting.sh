@@ -18,6 +18,9 @@
 #     FLOW_PRESET=w9b2l6ns -> --flow-preset w9b2l6ns     (results folder gets _fw9b2l6ns)
 # Optional "no flow" ILP (benchmark arm D; link cost from distance only, no flow is computed):
 #     FLOW_SOURCE=none -> --flow-source none            (results folder gets _fnone)
+# Optional label added to the folder and log names (for example TAG=top1) when a pipeline default changed and an
+# existing results folder must not be reused (--skip-existing would skip it):
+#     TAG=top1 -> results folder gets _top1
 # caffeinate keeps the Mac awake for the length of the run. Extra options can be passed through BATCH_EXTRA, for
 # example:  BATCH_EXTRA="--jobs 3" scripts/run_detection_setting.sh 0.00013 10 <movies...>
 #           EDGE_CONST=-36 MAX_EDGE=20 scripts/run_detection_setting.sh 0.00013 10 sg1035_Well4_1016
@@ -50,6 +53,9 @@ fi
 if [ -n "${FLOW_SOURCE:-}" ]; then
     tracking_args+=(--flow-source "$FLOW_SOURCE")
     suffix="${suffix}_f${FLOW_SOURCE}"
+fi
+if [ -n "${TAG:-}" ]; then
+    suffix="${suffix}_${TAG}"   # free-form label so a re-run with a changed default gets its own folder
 fi
 tag="t${digits}_n${n}${suffix}"
 out="$DS/results_${tag}"

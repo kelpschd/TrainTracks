@@ -53,7 +53,11 @@ Items in a tier are roughly ordered; tiers are not.
       candidates under each cost (distance only, slow flow, fast flow, min of both) and report top-1 accuracy by speed
       (`link_ranking_vs_manual.py`, not written yet).
 
-- [ ] **Drop the top rows of every movie (imaging artifact).** Add a `drop_top_rows` setting (use 3) that discards
+- [x] **Drop the top rows of every movie (imaging artifact).** DONE 2026-12-11 as `drop_top_rows` (default 1, the
+      artifact is row y = 0; `--drop-top-rows N` to change, 0 = off), applied after detection and before the density
+      filter; recorded in metadata.json and batch_summary.csv. Remaining: re-run the tuning movies with the new default
+      (`TAG=top1`) and check that the benchmark numbers are unchanged. Original notes: add a `drop_top_rows` setting (use 3)
+      that discards
       detections with y below N right after detection, before the density filter and the candidate graph; record it
       in `metadata.json` and state it in the methods. Do it once, in the frozen re-run after the full manual
       annotation is finished (it changes pipeline output), with the default off until then so current results stay

@@ -1,7 +1,7 @@
 """Tests for the pure-pandas parts of TrainTracks.detection (no skimage needed)."""
 import pandas as pd
 
-from TrainTracks.detection import blobs_df_to_tyx, filter_dense_blobs
+from TrainTracks.detection import blobs_df_to_tyx, drop_top_rows, filter_dense_blobs
 
 
 def _blobs(points):
@@ -43,3 +43,26 @@ def test_blobs_df_to_tyx_rounds_and_orders_columns():
 def test_blobs_df_to_tyx_empty():
     out = blobs_df_to_tyx(pd.DataFrame())
     assert list(out.columns) == ["t", "y", "x"] and len(out) == 0
+
+
+def test_drop_top_rows_removes_row_zero_only():
+    # rounded y of 0.4 is row 0 (dropped); 0.6 rounds to row 1 (kept) when one row is dropped
+    out = drop_top_rows(_blobs([(0, 10.0, 0.0), (0, 11.0, 0.4), (0, 12.0, 0.6), (0, 13.0, 50.0)]), 1)
+    assert sorted(out.x) == [12.0, 13.0]
+
+
+def test_drop_top_rows_three_and_off():
+    pts = _blobs([(0, 1.0, 0.0), (0, 2.0, 2.0), (0, 3.0, 3.0)])
+    assert sorted(drop_top_rows(pts, 3).x) == [3.0]
+    assert drop_top_rows(pts, 0) is pts
+
+
+def test_drop_top_rows_empty_passthrough():
+    empty = pd.DataFrame()
+    assert drop_top_rows(empty, 1) is empty
+
+
+def test_drop_top_rows_matches_blobs_csv_rows():
+    # every detection written with t,y,x and y == 0 must be gone after the drop
+    out = blobs_df_to_tyx(drop_top_rows(_blobs([(0, 5.0, 0.3), (0, 6.0, 0.5), (0, 7.0, 4.0)]), 1))
+    assert (out["y"] >= 1).all()

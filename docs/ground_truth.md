@@ -932,6 +932,37 @@ on 1001. Decision rule, written before the runs: adopt 0.0001 only if some edge 
 limit on link recall. A pass is provisional (one movie) and would justify building flow-gated candidate edges (only
 candidate links near the flow-predicted position) before running the other movies; a fail means no code change.
 
+**Result (2026-12-11, sg100_Well1_1001, moving view, 10 px, own quick scorer; about 0.01 above traccuracy).** Link recall /
+precision / moving tracks:
+
+| Edge constant | 0.00013, N = 10 | 0.0001, N = 10 |
+|---|---|---|
+| -72 | 0.30 / 0.35 / 112 | |
+| -48 | 0.28 / 0.45 / 77 | 0.39 / 0.22 / 250 |
+| -36 | 0.26 / 0.56 / 57 | |
+| -30 | | 0.32 / 0.43 / 105 |
+| -24 | | 0.30 / 0.54 / 81 |
+
+The rule fails: at precision 0.44 or more the best recall at 0.0001 is 0.30 (-24), and -30 reaches 0.32 at 0.43, against the
+bar of 0.33. At matched precision the gain from the lower threshold is about 0.04 link recall (0.32 against 0.28 near
+precision 0.45; 0.30 against 0.26 near 0.55), with about 4 times the detections and a candidate graph too large for the
+densest movie. **Decision: stay at 0.00013 with N = 10; report detection as the limit on link recall.**
+
+**Decisions before freezing (2026-12-11).**
+
+- Top rows: `drop_top_rows = 1` (the artifact is row y = 0), applied after detection and before the density filter; now the
+  pipeline default (`--drop-top-rows 0` reproduces earlier runs). The tuning movies are re-run with `TAG=top1` to confirm
+  the scores are unchanged.
+- Moving rule kept at extent of at least 30 px and at least 3 steps above 2 px per frame. It is a scope definition anchored
+  to the annotation (97% of annotated tracks and 98% of annotated spots pass; shortest annotated extent 15 px), not a tuned
+  value, but it is a strong precision dial (E at -48, clean tracks: link precision 0.12 without it, 0.23 at 20 px, 0.36 at
+  30 px, 0.56 at 45 px; recall 0.34, 0.33, 0.31, 0.28), so every number must state it. It is not applied by the pipeline; it
+  is now a `moving` label column in `flow_scores.csv` (does not change `tracks_clean.geff`).
+- Pausing: annotated tracks that pause for 20 to 40% of their steps are recovered as well as the rest (link recall 0.37
+  against 0.38), while tracks that never pause (continuously fast) are the weakest (0.19); tracks pausing over 40% of
+  the time are too few (13) to judge. The pausing cost sits upstream, in the density filter (a particle that sits in one 5 px
+  bin for N or more frames is removed).
+
 ## 5. How the GT will be used
 
 **Benchmark plan (agreed 2026-12-09), to start once the 16 manual movies are done.** Five arms, A to E (note that D

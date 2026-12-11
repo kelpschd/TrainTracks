@@ -96,6 +96,7 @@ DETECTION_PARAMS = dict(
     normalize=False,
     bin_size=5,
     blob_filter=5,
+    drop_top_rows=1,  # imaging artifact in row y = 0; applied before the density filter (0 = off, as before 2026-12-11)
 )
 
 FLOW_PARAMS = dict(
@@ -509,6 +510,7 @@ def write_summary(records: list[dict], path: Path) -> None:
         "n_detections_kept",
         "detect_threshold",
         "detect_blob_filter",
+        "detect_drop_top_rows",
         "edge_selected_constant",
         "max_edge_distance",
         "flow_source",
@@ -524,6 +526,7 @@ def write_summary(records: list[dict], path: Path) -> None:
             **rec.get("posthoc_results", {}),
             "detect_threshold": rec.get("detection_params", {}).get("threshold"),
             "detect_blob_filter": rec.get("detection_params", {}).get("blob_filter"),
+            "detect_drop_top_rows": rec.get("detection_params", {}).get("drop_top_rows", 0),
             "edge_selected_constant": rec.get("tracking_params", {}).get("edge_selected_constant"),
             "max_edge_distance": rec.get("tracking_params", {}).get("max_edge_distance"),
             "flow_source": rec.get("flow_params", {}).get("source", "raw"),
@@ -607,6 +610,11 @@ def main() -> int:
              "more detections over the movie (default: %s). Needs an explicit --output-dir." % DETECTION_PARAMS["blob_filter"],
     )
     parser.add_argument(
+        "--drop-top-rows", type=int, default=None,
+        help="Discard detections in the top N pixel rows (imaging artifact in row y = 0) before the density filter "
+             "(default: %s; 0 = off). Needs an explicit --output-dir." % DETECTION_PARAMS["drop_top_rows"],
+    )
+    parser.add_argument(
         "--edge-selected-constant", type=float, default=None,
         help="Override the ILP edge constant (default: %s). A link is selected when edge_selected_weight x "
              "flow offset + this constant is negative, so a less negative value allows fewer, shorter links. "
@@ -640,7 +648,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    detection_overrides = {"threshold": args.threshold, "blob_filter": args.blob_filter}
+    detection_overrides = {"threshold": args.threshold, "blob_filter": args.blob_filter,
+                           "drop_top_rows": args.drop_top_rows}
     detection_overrides = {k: v for k, v in detection_overrides.items() if v is not None}
     tracking_overrides = {"edge_selected_constant": args.edge_selected_constant,
                           "max_edge_distance": args.max_edge_distance}
@@ -650,7 +659,7 @@ def main() -> int:
                       "temporal_smoothing_sigma": args.flow_smoothing}
     flow_overrides = {k: v for k, v in flow_overrides.items() if v is not None}
     if (detection_overrides or tracking_overrides or flow_overrides or args.flow_preset) and args.output_dir is None:
-        parser.error("--threshold / --blob-filter / --edge-selected-constant / --max-edge-distance / --flow-* change "
+        parser.error("--threshold / --blob-filter / --drop-top-rows / --edge-selected-constant / --max-edge-distance / --flow-* change "
                      "the pipeline output: give an explicit --output-dir (one folder per setting) so the reference "
                      "results are not overwritten")
 

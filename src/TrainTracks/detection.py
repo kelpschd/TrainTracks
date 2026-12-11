@@ -125,6 +125,17 @@ def detect_blobs_in_stack(
     return pd.DataFrame(positions)
 
 
+def drop_top_rows(blob_df: pd.DataFrame, n_rows: int) -> pd.DataFrame:
+    """Drop detections whose rounded ``y`` is below ``n_rows`` (the top ``n_rows`` pixel rows).
+
+    The imaging artifact sits in row y = 0 (nearly all detections at y < 3 are in row 0), so the default is 1. Uses the
+    same rounding as ``blobs_df_to_tyx``, so the rows removed match the integer y written to blobs.csv.
+    """
+    if n_rows <= 0 or len(blob_df) == 0:
+        return blob_df
+    return blob_df[np.round(blob_df["y"]) >= n_rows].reset_index(drop=True)
+
+
 def filter_dense_blobs(
     blob_df: pd.DataFrame,
     bin_size: int,
@@ -186,7 +197,7 @@ def run_detection(img_stack: np.ndarray, params: dict) -> tuple[pd.DataFrame, pd
         use_gaussian_blur=params["use_gaussian_blur"],
     )
     filtered = filter_dense_blobs(
-        raw_blobs,
+        drop_top_rows(raw_blobs, params.get("drop_top_rows", 0)),
         bin_size=params["bin_size"],
         blob_filter=params["blob_filter"],
     )

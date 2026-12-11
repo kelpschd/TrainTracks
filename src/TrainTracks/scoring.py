@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from TrainTracks.ids import track_uid_for_group
+from TrainTracks.moving import moving_tracks
 
 # --------------------------------------------------------------------------
 # Parameters
@@ -311,6 +312,11 @@ def score_all(track_df: pd.DataFrame, flow_vec,
     feats["suspect_score"] = comp
 
     feats["flagged"] = eligible & (feats["turn_incoherence"] >= TURN_FLAG_RADIANS)
+    # Label only (does not change which tracks are kept): tracks that satisfy the moving rule of TrainTracks.moving
+    # (the class of particles the manual annotation covers); used to report results for moving tracks.
+    feats["moving"] = (
+        moving_tracks(track_df[["particle", "frame", "y", "x"]]).reindex(feats.index).fillna(False).astype(bool)
+    )
     return feats.sort_values("suspect_score", ascending=False)
 
 

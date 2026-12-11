@@ -1,0 +1,86 @@
+{
+  "frozen_on": "2026-12-11",
+  "git_commit": "FILL IN: commit the repo first, then put `git rev-parse HEAD` here before any held-out scoring",
+  "purpose": "Settings chosen on the eight tuning movies (wells 1 to 4); the held-out movies (wells 5 to 8) are scored once with exactly these.",
+  "evidence": "docs/ground_truth.md sections 4s, 4t, 4t-b, 4u and the confirmation run with the top row dropped (E at -48, moving view, 10 px: link recall 0.304, link precision 0.362, 343 tracks).",
+
+  "threshold": 0.00013,
+  "blob_filter": 10,
+  "drop_top_rows": 1,
+  "detection": {
+    "blob_channel": 0,
+    "mask_channel": 0,
+    "median_filter_size": 10,
+    "apply_mask": false,
+    "min_object_size": 400,
+    "mask_dilation_radius": 5,
+    "threshold": 0.00013,
+    "min_sigma": 1,
+    "max_sigma": 3,
+    "gaussian_sigma": 1,
+    "use_gaussian_blur": false,
+    "normalize": false,
+    "bin_size": 5,
+    "blob_filter": 10,
+    "drop_top_rows": 1
+  },
+
+  "flow": {
+    "preset": "w9b2l6ns",
+    "source": "preprocessed",
+    "kernel_size": [16, 16],
+    "clip_limit": 0.01,
+    "pyr_scale": 0.5,
+    "levels": 6,
+    "winsize": 9,
+    "iterations": 8,
+    "poly_n": 3,
+    "poly_sigma": 0.7,
+    "flags": 256,
+    "temporal_smoothing_sigma": 1.0,
+    "blur_sigma": 2.0
+  },
+
+  "edge_selected_constant": -48.0,
+  "tracking": {
+    "dilation_radius": 5,
+    "max_edge_distance": 30.0,
+    "max_gap": 2,
+    "gap_penalty": 10.0,
+    "node_selected_weight": 1.0,
+    "edge_selected_weight": 3.0,
+    "edge_flow_attribute": "flow_offset",
+    "edge_selected_constant": -48.0,
+    "node_appear_constant": 2.0,
+    "max_parents": 1,
+    "max_children": 1
+  },
+
+  "cleaning": {
+    "min_span_keep": 5,
+    "min_span_for_score": 5,
+    "turn_flag_radians": 1.4
+  },
+
+  "moving_rule": {
+    "min_extent_px": 30.0,
+    "min_moving_steps": 3,
+    "pause_speed_px_per_frame": 2.0,
+    "role": "evaluation view and a label column in flow_scores.csv; not applied to tracks_clean.geff"
+  },
+
+  "evaluation": {
+    "match_radius_px": [10.0, 15.0],
+    "headline": "link (edge) recall and precision, moving view, 10 px, pooled over movies",
+    "script": "scripts/benchmark_traccuracy.py --split heldout --frozen-settings ground_truth/frozen_settings_2026-12-11.json"
+  },
+
+  "arms_to_score_on_heldout": {
+    "B": "old Kalman pipeline, own detections (scripts/old_kalman_pipeline.py run --include-held-out)",
+    "C": "old Kalman, manually pruned (ground_truth/<movie>_valid_tracks.csv)",
+    "D": "ILP without flow, same detections, edge constant -48",
+    "E": "ILP with flow (this file)",
+    "F": "Kalman on E's detections, pipeline cleaning (old_kalman_pipeline.py link-from-blobs)",
+    "F-old": "Kalman on E's detections, notebook filters"
+  }
+}

@@ -60,6 +60,17 @@ def test_short_tracks_are_not_eligible_or_flagged():
     assert not feats.loc[9, "eligible"] and not feats.loc[9, "flagged"]
 
 
+def test_moving_flag_is_a_label_that_does_not_change_the_clean_set():
+    far = _track([(0, 10 * i) for i in range(8)], 1)  # extent 70 px, 7 moving steps -> moving
+    near = _track(STRAIGHT, 2)  # extent 21 px -> not moving, but still a clean track
+    df = pd.concat([far, near])
+    feats = score_all(df, _zero_flow)
+    assert bool(feats.loc[1, "moving"]) and not bool(feats.loc[2, "moving"])
+    assert feats["moving"].dtype == bool
+    keep, flagged, short = select_clean_tracks(df, feats)
+    assert sorted(keep.particle.unique()) == [1, 2]  # the flag does not remove tracks
+
+
 def test_select_clean_tracks_drops_flagged_and_short():
     df = pd.concat([_track(STRAIGHT, 1), _track(ZIGZAG, 2), _track(STRAIGHT[:3], 3)])
     feats = score_all(df, _zero_flow)
