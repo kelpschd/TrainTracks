@@ -963,6 +963,43 @@ densest movie. **Decision: stay at 0.00013 with N = 10; report detection as the 
   the time are too few (13) to judge. The pausing cost sits upstream, in the density filter (a particle that sits in one 5 px
   bin for N or more frames is removed).
 
+## 4v. Held-out result, wells 5 to 8, frozen settings (2026-12-11, scored once)
+
+Settings: `ground_truth/frozen_settings_2026-12-11.json` (SHA-256 of the file `47a1d27a...b4ec`, written into every result row).
+Eight held-out movies, `scripts/benchmark_traccuracy.py --split heldout`, moving view, 10 px, pooled; intervals from a
+bootstrap over the eight movies (rough). Tuning values (same arms, section 4s and 4t, -48 for D and E) in the last column.
+
+| Arm | Link recall | Link precision | Link F1 | Moving tracks | Tuning recall / precision |
+|---|---|---|---|---|---|
+| B Kalman, own detections | 0.20 (0.15 to 0.24) | 0.09 | 0.12 | 973 | 0.20 / 0.06 |
+| C Kalman, manually pruned | 0.12 (0.12 to 0.19) | 0.52 | 0.19 | 68 | 0.11 / 0.48 |
+| D ILP, no flow, -48 | 0.18 (0.13 to 0.23) | 0.23 | 0.20 | 318 | 0.15 / 0.31 |
+| E ILP with flow, -48 | 0.34 (0.27 to 0.39) | 0.28 (0.25 to 0.35) | 0.31 | 480 | 0.30 / 0.35 |
+| F Kalman, same detections | 0.34 | 0.010 | 0.02 | 12,024 | 0.32 / 0.014 |
+| F-old Kalman, notebook filters | 0.35 | 0.009 | 0.02 | 11,837 | 0.32 / 0.014 |
+
+- E replicates: link recall 0.34 (tuning 0.30) and precision 0.28 (tuning 0.35, inside the tuning interval).
+- Flow ablation holds: E 0.34 / 0.28 against D 0.18 / 0.23; the recall intervals do not overlap.
+- Against manual pruning: E has about 2.8 times C's link recall at the frozen constant but lower precision (0.28 against
+  0.52); matching C's precision needs a tighter constant (on tuning -36 gave 0.49 precision at 0.28 recall). Only -48 was
+  run on held-out.
+- Kalman on the same detections (F, F-old) matches E's link recall at about 1% precision (about 12,000 moving tracks).
+**Paired comparison by movie** (E minus the other arm, moving view, 10 px; pooled counts resampled over the eight
+movies, 5,000 draws; difference with 95% interval; from `traccuracy_long.csv`):
+
+| E minus | Link recall | Link precision | Link F1 | Movies where E is higher (recall / precision) |
+|---|---|---|---|---|
+| D (no flow) | +0.16 (+0.10 to +0.21) | +0.06 (+0.01 to +0.09) | +0.11 (+0.06 to +0.15) | 8 of 8 / 5 of 8 |
+| B (old Kalman) | +0.14 (+0.10 to +0.18) | +0.19 (+0.15 to +0.27) | +0.19 (+0.16 to +0.23) | 8 of 8 / 8 of 8 |
+| C (manually pruned) | +0.22 (+0.16 to +0.26) | -0.24 (-0.31 to -0.15) | +0.12 (+0.08 to +0.15) | 8 of 8 / 2 of 8 |
+| F (Kalman, same detections) | 0.00 (-0.06 to +0.04) | +0.28 (+0.24 to +0.34) | +0.29 (+0.26 to +0.31) | 3 of 8 / 8 of 8 |
+
+F has the higher link recall in five of the eight movies (1020, 1022, 1023, 1028, 1029); its pooled recall equals E's only
+because E is clearly higher in the other three, so "equal recall at 1% precision" is the accurate statement, not
+"E recovers more".
+
+- Not done: held-out curve at other constants.
+
 ## 5. How the GT will be used
 
 **Benchmark plan (agreed 2026-12-09), to start once the 16 manual movies are done.** Five arms, A to E (note that D
