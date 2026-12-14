@@ -311,11 +311,16 @@ def track_organelles(img_array, lysosome_channel=1, mitochondria_channel=2):
     for t in range(T):
         lys_dfs.append(mask_to_centroids(lysosome_mask_stack[t], frame_idx=t, organelle_type="lysosome"))
         mito_dfs.append(mask_to_centroids(mitochondria_mask_stack[t], frame_idx=t, organelle_type="mitochondria"))
+    # Only the printed labels were added here (the functions called are unchanged), so the log says which
+    # organelle each "Puncta filtering / Particle tracking / Track filtering" line belongs to.
+    print("Lysosome puncta (density filter):")
     lys_blobs = filter_dense_blobs(pd.concat(lys_dfs, ignore_index=True), blob_filter=BLOB_FILTER)
+    print("Mitochondria puncta (density filter):")
     mito_blobs = filter_dense_blobs(pd.concat(mito_dfs, ignore_index=True), blob_filter=BLOB_FILTER)
 
     out = []
-    for blobs, link in ((lys_blobs, LYSO_LINK), (mito_blobs, MITO_LINK)):
+    for name, blobs, link in (("lysosome", lys_blobs, LYSO_LINK), ("mitochondria", mito_blobs, MITO_LINK)):
+        print(f"Tracking {name}:")
         if blobs.empty:
             out.append(_empty_tracks())
             continue

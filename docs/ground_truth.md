@@ -1000,6 +1000,118 @@ because E is clearly higher in the other three, so "equal recall at 1% precision
 
 - Not done: held-out curve at other constants.
 
+## 4w. What the frozen pipeline does and does not capture (2026-12-14, 16 annotated movies, sandbox analysis)
+
+`review_pipeline_tracks.py --mode missed` logic, run on the frozen results (`..._top1`). Each annotated track is followed
+by a clean track if at least half its spots lie within 10 px of nodes of one clean track.
+
+| Outcome for the 565 annotated tracks | Tracks | Share of tracks | Share of annotated spots |
+|---|---|---|---|
+| Followed by a clean track | 182 | 0.32 | 0.36 |
+| Not detected (under half the spots have a detection) | 163 | 0.29 | 0.24 |
+| Detected but broken or mislinked in the raw tracks | 136 | 0.24 | 0.26 |
+| Tracked, then removed by the cleaning rules | 84 | 0.15 | 0.14 |
+
+By annotated speed (mean px per frame), share of tracks followed: 3 to 6 px 0.43 (34 of 80), 6 to 10 px 0.44, 10 to 15 px
+0.23, above 15 px 0.11. The fast tracks are lost mostly to non-detection and breaking, so the pipeline under-represents the
+fastest particles, which matters for any speed comparison in the biology.
+
+Clean tracks by class over the 16 annotated movies: short-range 2,880, stationary (extent under 10 px) 1,188, moving 628,
+moving with pauses 195. Note that the `moving` column in `flow_scores.csv` is computed on all raw tracks before cleaning;
+the biology must use tracks that are both clean and moving (823 over these 16 movies, about 51 per movie).
+Whether the short-range and stationary tracks are real is to be judged by eye with `review_pipeline_tracks.py`.
+
+**Visual review, sg100_Well1_1001 (2026-12-14; blind random sample of the frozen pipeline's clean tracks, one observer).**
+
+| Class | Tracks | Good | Real, track errors | Not a particle | Unsure |
+|---|---|---|---|---|---|
+| moving | 15 | 9 (0.60) | 3 (0.20) | 2 (0.13) | 1 |
+| moving with pauses | 15 | 11 (0.73) | 3 (0.20) | 1 (0.07) | 0 |
+| short-range | 15 | 5 (0.33) | 1 (0.07) | 7 (0.47) | 2 |
+| stationary | 12 | 5 (0.42) | 0 | 7 (0.58) | 0 |
+
+Moving classes together: 20 of 30 good (0.67), 26 of 30 real particle at least partly followed (0.87), 3 of 30 noise. Short-range
+and stationary tracks are about half noise. One movie and 12 to 15 tracks per class, so each share has a wide interval
+(roughly +/- 0.2); a second movie from the other condition (sg1035) is still to be reviewed.
+
+**Second movie, sg1035_Well4_1013 (same protocol; obtained by subtracting the first movie from the two-movie summary).**
+Moving + moving-with-pauses classes: 10 of 23 good (0.43), 7 errors (0.30), 6 noise (0.26), against 20 of 30 good (0.67),
+6 errors (0.20), 3 noise (0.10) in sg100_Well1_1001. Difference in good share: Fisher exact p = 0.10 (not significant at
+these sizes, direction consistent with the denser sg1035 movies). Both movies together: 30 of 53 good (0.57, 95% interval
+0.43 to 0.69), 43 of 53 real particle at least partly followed (0.81), 9 of 53 noise (0.17). Short-range: 9 of 30 good, 60%
+noise; stationary: 14 of 27 good, 44% noise. Because the biology compares the two conditions, track quality may differ
+between them; planned sensitivity analyses: stricter moving rule (extent at least 45 px, at least 5 moving steps) and all
+clean tracks, with the review noise rates reported per condition. A bound on the effect of noise alone: if noise tracks
+never cotrack, dividing each condition's cotracking fraction by its real-track share changes a ratio of 8 to about 7.
+
+**Ten movies reviewed (2026-12-14; 529 tracks, blind, one observer; sg100 1001, 1003, 1012, 1020, 1027; sg1035 1008, 1013, 1014, 1022, 1031).**
+Share of tracks by verdict, per condition (good includes the few tracks only visible after preprocessing):
+
+| Condition, class | Tracks | Good | Real, track errors | Not a particle |
+|---|---|---|---|---|
+| sg100, moving | 69 | 0.67 | 0.14 | 0.17 |
+| sg100, moving with pauses | 59 | 0.69 | 0.17 | 0.14 |
+| sg100, short-range | 72 | 0.39 | 0.03 | 0.56 |
+| sg100, stationary | 62 | 0.74 | 0.03 | 0.23 |
+| sg1035, moving | 70 | 0.27 | 0.13 | 0.57 |
+| sg1035, moving with pauses | 47 | 0.53 | 0.11 | 0.36 |
+| sg1035, short-range | 75 | 0.36 | 0.09 | 0.55 |
+| sg1035, stationary | 75 | 0.84 | 0.01 | 0.13 |
+
+- Moving classes combined: sg100 87 of 128 good (0.68), 16% noise; sg1035 44 of 117 good (0.38), 49% noise (Fisher p
+  below 0.001 for both good and noise; errors do not differ, p = 0.46). Track quality of the moving classes differs strongly
+  between conditions and between movies (noise 0 to 8% in sg100 1027 and 1003, 50 to 65% in sg100 1020 and several sg1035
+  movies).
+- Stationary tracks are mostly real puncta (0.74 and 0.84 good); short-range tracks are about half noise in both conditions.
+  The two-movie impression that stationary tracks were half noise did not hold with more movies.
+- Noise tracks in the moving classes are shorter: median extent 33 to 40 px against 49 to 59 for real ones, median 7 to 8
+  nodes against 10 to 15. Looks like chance chains through dense detections that just pass the 30 px moving rule.
+- Exploratory (cutoffs looked at on this same sample): an extent of at least 45 px leaves 5% noise in sg100 and 10% in
+  sg1035 (keeping 58% and 33% of the moving-class tracks); at least 60 px leaves 2% and 0% (keeping 38% and 15%). To confirm
+  on a fresh sample (`--min-extent 45 --seed 100`, movies not yet reviewed) before using it as the biology filter. The
+  benchmark's moving rule (30 px) is unchanged; the stricter filter is a downstream step.
+
+**Confirmation sample (2026-12-14, `--min-extent 45 --seed 100`, six movies not seen before: sg100 1010, 1017, 1025; sg1035
+1005, 1021, 1032; 94 tracks, blind).** sg100: 75 tracks, 65 good (0.87), 6 real with errors (0.08), 4 noise (0.05, 95% interval
+0.02 to 0.13): criterion (noise at most 10%) met. sg1035: 19 tracks, 13 good (0.68), 4 errors (0.21), 2 noise (0.11, 95%
+interval 0.03 to 0.31): at the boundary and uninformative because so few sg1035 tracks pass the filter (2, 5 and 12 per
+movie). Pooling the selection and confirmation samples, sg1035 noise at extent of at least 45 px is 6 of 58 (0.10).
+
+**Tracks that pass, all 32 movies (clean, at least 3 moving steps).** Extent at least 30 / 45 / 60 px: sg100 934 / 435 / 256;
+sg1035 608 / 161 / 74. Clean tracks overall: sg100 4,118, sg1035 5,373, so the share with extent of at least 45 px is 10.6% in
+sg100 and 3.0% in sg1035 (per well, sg1035 has 35 to 47 such tracks; eight movies have fewer than 10). Whether this is biology
+(less long-range transport after BORC1 knockdown) or the denser detections of the sg1035 movies is not separable here.
+At the earlier cotracking rates (7.6% and 0.9%) the expected number of cotracking tracks would be about 33 in sg100 and 1 to 2
+in sg1035: the comparison is possible but rests on very few events in the knockdown condition.
+
+**More sg1035 review (2026-12-14; 24 movies reviewed in total; `--min-extent 45 --seed 101`, eight sg1035 movies).** At an
+extent of at least 45 px the noise share in sg1035 is 18% (25 of 137, interval 0.13 to 0.26; the fresh seed-101 sample alone
+0.19), not the 10% of the smaller sample, so extent alone does not meet the criterion (noise at most 10% in each condition);
+in sg100 it is 5% (8 of 148). Noise tracks are short in nodes (sg1035 median 8 against 17 for good tracks). Adding a minimum
+node count (exploratory, on the reviewed tracks; counts of tracks available in all 32 movies):
+
+| Rule (clean tracks, at least 3 moving steps) | sg100 available / noise | sg1035 available / noise |
+|---|---|---|
+| extent at least 30 px | 934 / 0.12 | 608 / 0.36 |
+| extent at least 45 px | 435 / 0.05 | 161 / 0.18 |
+| 45 px and at least 10 nodes | 278 / 0.04 | 103 / 0.08 |
+| 45 px and at least 12 nodes | 227 / 0.00 | 88 / 0.07 |
+| 60 px | 256 / 0.03 | 74 / 0.05 |
+| 60 px and at least 10 nodes | 199 / 0.02 | 60 / 0.02 |
+| 75 px | 166 / 0.00 | 47 / 0.00 |
+| 30 px and at least 15 nodes | 193 / 0.01 | 111 / 0.04 |
+
+Of the 103 sg1035 tracks passing 45 px with 10 nodes, 86 have already been reviewed, so the noise rate for that rule is nearly
+a census, not a sample. A node-count minimum removes short-lived tracks and so biases against the fastest particles (which
+are already under-recovered); an extent minimum does not. Any speed comparison must state the filter.
+
+**Census of the sg1035 population (2026-12-14, 28 movies reviewed).** All 103 sg1035 tracks that pass extent of at least 45 px
+with at least 10 nodes (and at least 3 moving steps) are now labelled: 80 good (0.78), 13 real with track errors (0.13), 10 not
+a particle (0.10; five of the ten are in the two sg1035 Well 2 movies 1005 and 1006). Under the stricter rule (60 px, 10
+nodes) all 60 sg1035 tracks are labelled: 52 good, 7 errors, 1 noise (0.02). In sg100, 98 of the 278 tracks passing the primary
+rule are labelled: 85 good (0.87), 9 errors, 4 noise (0.04, interval 0.02 to 0.10); 81 of 199 under the stricter rule, 2 noise
+(0.02). The criterion (noise at most 10% in each condition) is met by the primary rule. Analysis plan: `docs/biology_plan.md`.
+
 ## 5. How the GT will be used
 
 **Benchmark plan (agreed 2026-12-09), to start once the 16 manual movies are done.** Five arms, A to E (note that D

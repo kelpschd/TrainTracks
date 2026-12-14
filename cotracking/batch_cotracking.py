@@ -31,6 +31,13 @@ Usage:
     python batch_cotracking.py /path/to/tracking_batch --raw-root ... --movie sg100_Well5_1018
     python batch_cotracking.py ... --contact-px 15 --min-contact-frames 3 --n-perm 500
     python batch_cotracking.py ... --force-retrack      # redo organelle tracking
+    python batch_cotracking.py ... --min-extent 45 --min-nodes 10 --min-moving-steps 3 --out <folder>
+    python batch_cotracking.py ... --min-extent 45 --min-nodes 10 --min-moving-steps 3 \
+        --keep-verdicts good,real_only_after_preprocessing --review-dir <manual GT folder> --out <folder>
+    python batch_cotracking.py ... --manual-tracks-dir <manual GT folder> --min-extent 45 --min-nodes 10 \
+        --min-moving-steps 3 --out <folder>          # the same analysis on the hand-annotated tracks (16 movies)
+
+The track filters change the denominator of every cotracking fraction: always give each analysis its own --out folder.
 """
 from __future__ import annotations
 
@@ -54,6 +61,51 @@ def load_particle_tracks(movie_dir: Path) -> pd.DataFrame:
     from TrainTracks.tracks_io import geff_to_track_df
     df = geff_to_track_df(movie_dir / "tracks_clean.geff")
     return df[["frame", "x", "y", "particle", "track_uid"]].copy()
+
+
+def load_manual_tracks(csv_path: Path, movie: str) -> pd.DataFrame:
+    """The hand-annotated tracks of one movie (<manual-dir>/<movie>.csv with frame, y, x, particle) in the same
+    column layout as the pipeline's tracks, with a stable track_uid, so the identical cotracking analysis can be
+    run on the manual ground truth."""
+    df = pd.read_csv(csv_path)[["frame", "x", "y", "particle"]].copy()
+    df["particle"] = df["particle"].astype(int)
+    df["track_uid"] = [f"manual_{movie}_{p}" for p in df["particle"]]
+    return df
+
+
+def filter_particle_tracks(P: pd.DataFrame, movie: str, args) -> pd.DataFrame:
+    """Keep the clean tracks that satisfy the requested motion / length filters (all off by default, which keeps
+    every clean track), and, with --keep-verdicts, only tracks labelled with one of those verdicts in the visual
+    review (track_review_<movie>*.csv). The filters decide the denominator of every cotracking fraction, so they are
+    recorded in cotracking_params.json."""
+    use_motion = args.min_extent > 0 or args.min_nodes > 0 or args.min_moving_steps > 0
+    if use_motion:
+        from TrainTracks.moving import track_motion_features
+        f = track_motion_features(P).set_index("particle")
+        ok = pd.Series(True, index=f.index)
+        if args.min_extent > 0:
+            ok &= f["extent"] >= args.min_extent
+        if args.min_nodes > 0:
+            ok &= f["n_spots"] >= args.min_nodes
+        if args.min_moving_steps > 0:
+            ok &= f["n_moving_steps"] >= args.min_moving_steps
+        P = P[P["particle"].isin(ok.index[ok])]
+    if args.keep_verdicts:
+        if args.review_dir is None:
+            raise ValueError("--keep-verdicts needs --review-dir (the folder with the track_review_*.csv files)")
+        allowed = {v.strip() for v in args.keep_verdicts.split(",") if v.strip()}
+        rows = [pd.read_csv(f) for f in sorted(Path(args.review_dir).glob(f"track_review_{movie}*.csv"))]
+        if rows:
+            rev = pd.concat(rows, ignore_index=True).drop_duplicates(["movie", "particle"], keep="last")
+            keep_ids = set(rev.loc[rev["verdict"].isin(allowed), "particle"].astype(int))
+        else:
+            keep_ids = set()
+        n_before = P["particle"].nunique()
+        P = P[P["particle"].astype(int).isin(keep_ids)]
+        print(f"  curated: {P['particle'].nunique()} of {n_before} filtered tracks carry a verdict in {sorted(allowed)}")
+    if P.empty:
+        raise ValueError("no clean tracks pass the filters for this movie")
+    return P
 
 
 def load_image(movie_dir: Path, raw_root: Path | None) -> np.ndarray:
@@ -83,7 +135,12 @@ def process_movie(movie_dir, raw_root, out_root, args, seed):
     out_dir = out_root / movie_dir.name
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    P = load_particle_tracks(movie_dir)
+    if args.manual_tracks_dir:
+        P = load_manual_tracks(Path(args.manual_tracks_dir) / f"{movie_dir.name}.csv", movie_dir.name)
+    else:
+        P = load_particle_tracks(movie_dir)
+    n_clean = int(P["particle"].nunique())
+    P = filter_particle_tracks(P, movie_dir.name, args)
     P.to_csv(out_dir / "particle_tracks.csv", index=False)
     uid_of = dict(zip(P["particle"], P["track_uid"]))
     lys, mito = get_organelle_tracks(movie_dir, raw_root, out_dir, args.force_retrack)
@@ -91,7 +148,7 @@ def process_movie(movie_dir, raw_root, out_root, args, seed):
     ep_kw = dict(contact_px=args.contact_px, min_contact_frames=args.min_contact_frames,
                  max_gap=args.max_gap, stationary_px=args.stationary_px,
                  cos_thresh=args.cos_thresh)
-    summary = {"movie": movie_dir.name, "n_particles": int(P.particle.nunique()),
+    summary = {"movie": movie_dir.name, "n_particles": int(P.particle.nunique()), "n_clean_tracks": n_clean,
                "n_lys_tracks": int(lys.particle.nunique()) if len(lys) else 0,
                "n_mito_tracks": int(mito.particle.nunique()) if len(mito) else 0}
     for name, O in (("lysosome", lys), ("mitochondria", mito)):
@@ -135,6 +192,21 @@ def main():
     ap.add_argument("--shift-min", type=float, default=40.0)
     ap.add_argument("--shift-max", type=float, default=120.0)
     ap.add_argument("--force-retrack", action="store_true")
+    ap.add_argument("--min-extent", type=float, default=0.0,
+                    help="Analyse only clean tracks whose extent (largest range in y or x) is at least this many px "
+                         "(default 0 = all clean tracks)")
+    ap.add_argument("--min-nodes", type=int, default=0, help="Analyse only clean tracks with at least this many nodes")
+    ap.add_argument("--min-moving-steps", type=int, default=0,
+                    help="Analyse only clean tracks with at least this many steps above 2 px per frame")
+    ap.add_argument("--manual-tracks-dir", type=Path, default=None,
+                    help="Use the hand-annotated tracks (<dir>/<movie>.csv) instead of the pipeline's clean tracks, "
+                         "for the movies that have an annotation: runs the identical analysis on the manual ground "
+                         "truth. batch_root is still needed (movie folders, metadata.json for the raw movie).")
+    ap.add_argument("--keep-verdicts", default=None,
+                    help="Comma-separated review verdicts to keep (for example good,real_only_after_preprocessing): a "
+                         "curated analysis of the filtered tracks that were labelled in the visual review")
+    ap.add_argument("--review-dir", type=Path, default=None,
+                    help="Folder with the track_review_<movie>*.csv files (for --keep-verdicts)")
     ap.add_argument("--strict", action="store_true")
     args = ap.parse_args()
 
@@ -147,6 +219,10 @@ def main():
                         if p.is_dir() and (p / "tracks_clean.geff").exists())
     if args.movie:
         movie_dirs = [p for p in movie_dirs if p.name in set(args.movie)]
+    if args.manual_tracks_dir:
+        mdir = Path(args.manual_tracks_dir).expanduser().resolve()
+        args.manual_tracks_dir = mdir
+        movie_dirs = [p for p in movie_dirs if (mdir / f"{p.name}.csv").exists()]
     if not movie_dirs:
         raise FileNotFoundError(f"No movie dirs with tracks_clean.geff in {batch_root}")
     print(f"{len(movie_dirs)} movies -> {out_root}\n")
