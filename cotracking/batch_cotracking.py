@@ -29,7 +29,8 @@ Then run summarize_cotracking_velocity.py <out>.
 Usage:
     python batch_cotracking.py /path/to/tracking_batch --raw-root /path/to/raw_data
     python batch_cotracking.py /path/to/tracking_batch --raw-root ... --movie sg100_Well5_1018
-    python batch_cotracking.py ... --contact-px 15 --min-contact-frames 3 --n-perm 500
+    python batch_cotracking.py ... --contact-um 1.5 --min-contact-frames 3 --n-perm 500
+    python batch_cotracking.py ... --contact-px 10      # the distance of the first analysis run (1.083 um)
     python batch_cotracking.py ... --force-retrack      # redo organelle tracking
     python batch_cotracking.py ... --min-extent 45 --min-nodes 10 --min-moving-steps 3 --out <folder>
     python batch_cotracking.py ... --min-extent 45 --min-nodes 10 --min-moving-steps 3 \
@@ -183,7 +184,13 @@ def main():
     ap.add_argument("--raw-root", type=Path, default=None)
     ap.add_argument("--out", type=Path, default=None, help="default: <batch_root>/cotracking")
     ap.add_argument("--movie", action="append")
-    ap.add_argument("--contact-px", type=float, default=10.0)
+    ap.add_argument("--contact-um", type=float, default=1.0,
+                    help="Contact distance in micrometres: a particle and an organelle centroid this close on a frame "
+                         "count as in contact (default 1 um = 9.23 px at 0.1083 um per pixel)")
+    ap.add_argument("--contact-px", type=float, default=None,
+                    help="Contact distance in pixels; overrides --contact-um (the first analysis run used 10 px)")
+    ap.add_argument("--pixel-size-um", type=float, default=None,
+                    help="Pixel size for the um to px conversion (default: TrainTracks.units.PIXEL_SIZE_UM)")
     ap.add_argument("--min-contact-frames", type=int, default=3)
     ap.add_argument("--max-gap", type=int, default=1)
     ap.add_argument("--stationary-px", type=float, default=5.0)
@@ -209,6 +216,15 @@ def main():
                     help="Folder with the track_review_<movie>*.csv files (for --keep-verdicts)")
     ap.add_argument("--strict", action="store_true")
     args = ap.parse_args()
+
+    from TrainTracks.units import PIXEL_SIZE_UM, um_to_px
+    args.pixel_size_um = args.pixel_size_um or PIXEL_SIZE_UM
+    if args.contact_px is None:
+        args.contact_px = um_to_px(args.contact_um, args.pixel_size_um)
+    else:
+        args.contact_um = args.contact_px * args.pixel_size_um
+    print(f"Contact distance: {args.contact_um:.3f} um = {args.contact_px:.2f} px "
+          f"(pixel size {args.pixel_size_um:.5f} um)")
 
     batch_root = args.batch_root.expanduser().resolve()
     raw_root = args.raw_root.expanduser().resolve() if args.raw_root else None

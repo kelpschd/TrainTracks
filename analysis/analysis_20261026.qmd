@@ -88,6 +88,9 @@ Update image information for pixel sizes and apply relevant calculations for dis
 
 ```{r}
 pixel_size <- 0.108333333333333
+# "Near a lysosome": outside the mask within this distance of its edge. Defined in um (1 um = 9.23 px) and
+# converted, to match NEAR_EDGE_DIST_UM in scripts/batch_lyso_interaction.py (it was a hard-coded 10 px here).
+near_um <- 1
 
 valid_tracks <- valid_tracks %>%
   group_by(particle, movie) %>%
@@ -364,8 +367,8 @@ tracks_annotated <- valid_tracks %>%
   mutate(
     lysosome_state = case_when(
       lysosome_inside == "True" ~ "Inside",
-      lysosome_inside == "False" & lysosome_edge_dist <= 10 ~ "Near",
-      lysosome_inside == "False" & lysosome_edge_dist > 10  ~ "Far",
+      lysosome_inside == "False" & lysosome_edge_dist <= near_um / pixel_size ~ "Near",
+      lysosome_inside == "False" & lysosome_edge_dist > near_um / pixel_size  ~ "Far",
       TRUE ~ NA_character_
     ),
     previous_state = lag(lysosome_state),
@@ -884,8 +887,8 @@ step_data <- valid_tracks %>%
   mutate(
     lysosome_state = case_when(
       lysosome_inside == "True" ~ "Inside",
-      lysosome_inside == "False" & lysosome_edge_dist <= 10 ~ "Near",
-      lysosome_inside == "False" & lysosome_edge_dist > 10 ~ "Far",
+      lysosome_inside == "False" & lysosome_edge_dist <= near_um / pixel_size ~ "Near",
+      lysosome_inside == "False" & lysosome_edge_dist > near_um / pixel_size ~ "Far",
       TRUE ~ NA_character_
     ),
     previous_state = lag(lysosome_state),
@@ -1076,7 +1079,7 @@ ggsave("velocity_MitoColoc.png", width = 5, height = 4, path = "./Output_graphs/
 
 Particle tracks compared with independently tracked lysosome and mitochondria tracks. Organelle tracks come from the same segmentation, density filter, Kalman linking and net-displacement filter used in `organelle_tracker_testing`; episodes and their summaries come from `batch_cotracking.py` and `summarize_cotracking_velocity.py`.
 
-A **cotracking episode** is a run of at least 3 frames in which a particle and an organelle track have centroids within 10 px (gaps of 1 unobserved frame are bridged). Episodes are classed as co-transport (organelle moves and step directions agree), moving contact (organelle moves, directions uncorrelated) or stationary contact. Cotracking is defined by proximity and persistence only, never by velocity, so comparing velocity during and outside episodes is not circular.
+A **cotracking episode** is a run of at least 3 frames in which a particle and an organelle track have centroids within the contact distance (set when the cotracking was run; 1 µm = 9.2 px by default, recorded in `cotracking_params.json`) (gaps of 1 unobserved frame are bridged). Episodes are classed as co-transport (organelle moves and step directions agree), moving contact (organelle moves, directions uncorrelated) or stationary contact. Cotracking is defined by proximity and persistence only, never by velocity, so comparing velocity during and outside episodes is not circular.
 
 Speeds in the cotracking output are in px/frame; they are converted to µm/s below with `pixel_size` and each movie's mean frame duration, so units match the rest of the notebook.
 

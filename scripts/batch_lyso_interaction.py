@@ -22,7 +22,10 @@ Plus, at the batch root:
     organelle_interaction_params.json      every segmentation/analysis param
     organelle_interaction_errors.csv       only if failures occur
 
-ALL DISTANCES ARE IN PIXELS. The zarr s0 is read as a plain array (no scale
+ALL DISTANCES ARE IN PIXELS, except that the "near a lysosome" threshold is defined in
+micrometres (NEAR_EDGE_DIST_UM = 1 um) and converted with TrainTracks.units.PIXEL_SIZE_UM
+(1 um = 9.23 px); both values are written to organelle_interaction_params.json. The zarr s0 is
+read as a plain array (no scale
 transform applied), exactly as the tracking pipeline reads it, so track coords
 and mask coords share one pixel frame. Convert to microns downstream with the
 ND2 axesCalibration factor if you need physical units.
@@ -49,6 +52,7 @@ from TrainTracks.config import resolve_input_zarr
 from TrainTracks.parallel import run_jobs, shard, shard_from_env
 from TrainTracks.resources import peak_rss_gb, resolve_resources
 from TrainTracks.tracks_io import geff_to_track_df  # noqa: F401  (re-exported for B.geff_to_track_df users)
+from TrainTracks.units import PIXEL_SIZE_UM, um_to_px
 from scipy import ndimage as ndi
 from scipy.ndimage import distance_transform_edt, gaussian_laplace
 from scipy.spatial import cKDTree
@@ -89,7 +93,8 @@ MITO_PARAMS = dict(
 # A detection is "associated" with an organelle when it sits inside the mask.
 # edge_dist is signed-by-context (inside -> distance to boundary from within;
 # outside -> distance to nearest mask pixel). "near" uses this outside distance.
-NEAR_EDGE_DIST_PX = 9.0   # <= this (while outside) counts as "near but not in"
+NEAR_EDGE_DIST_UM = 1.0   # <= this (while outside) counts as "near but not in"; defined in um (was 9 px, 2026-10-26)
+NEAR_EDGE_DIST_PX = um_to_px(NEAR_EDGE_DIST_UM)   # 1 um = 9.23 px at 0.1083 um per pixel (TrainTracks.units)
 
 
 # ============================================================================
@@ -554,8 +559,10 @@ def main():
         "zarr_array_key": ZARR_ARRAY_KEY,
         "lyso_params": LYSO_PARAMS,
         "mito_params": MITO_PARAMS,
+        "near_edge_dist_um": NEAR_EDGE_DIST_UM,
         "near_edge_dist_px": NEAR_EDGE_DIST_PX,
-        "distance_units": "pixels",
+        "pixel_size_um": PIXEL_SIZE_UM,
+        "distance_units": "pixels (the 'near' threshold is defined in um and converted with pixel_size_um)",
         "track_source": "tracks_clean.geff",
         "n_movies_processed": len(all_tracks),
         "n_movies_failed": len(errors),
